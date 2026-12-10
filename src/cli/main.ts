@@ -18,6 +18,7 @@ import { validateTrack, type TrackSpec } from "../core/tracks.ts";
 import type { FigureSpec } from "../export/figure-spec.ts";
 import { renderFigurePng } from "../export/png.ts";
 import { renderFigureSvg } from "../export/svg.ts";
+import { runMcpStdioServer } from "../mcp/server.ts";
 import { parseAlignmentStream } from "../parsers/index.ts";
 
 const CLI_VERSION = "0.1.0";
@@ -30,6 +31,7 @@ Usage:
   seqloom resolve <file|-> --row <id|name|index> (--col <n> | --residue <n>) [--format <fmt>] [--json]
   seqloom stats   <file|-> [--columns 1,2,5-10] [--ref <row>] [--logo-mode occupancy|raw] [--insertions] [--format <fmt>] [--json]
   seqloom export  <file|-> [--spec <figure.json>] [--tracks <tracks.json>] --out <file.svg|file.png|-> [--palette <name>] [--dpi 300|600|1200] [--overwrite] [--format <fmt>] [--json]
+  seqloom mcp     --allow-read <dir> [--allow-read <dir2>] [--allow-write <dir>] [--max-cache-mb 256]
 `;
 
 const VALID_FORMATS = new Set(["auto", "a3m", "fasta", "clustal", "stockholm"]);
@@ -472,6 +474,34 @@ export async function runCli(argv: string[]): Promise<number> {
         }
       }
       return 0;
+    }
+
+    if (command === "mcp") {
+      const { values } = parseArgs({
+        args: rest,
+        allowPositionals: false,
+        options: {
+          "allow-read": { type: "string", multiple: true, default: [] },
+          "allow-write": { type: "string", multiple: true, default: [] },
+          "max-cache-mb": { type: "string", default: "256" },
+        },
+      });
+      const allowRead = values["allow-read"] ?? [];
+      const allowWrite = values["allow-write"] ?? [];
+      if (allowRead.length === 0) {
+        throw new SeqLoomError(
+          "INVALID_ARGUMENT",
+          "MCP server requires at least one --allow-read <dir> sandbox directory.",
+        );
+      }
+      const maxCacheMb = Number.parseInt(values["max-cache-mb"] ?? "256", 10);
+      if (!Number.isInteger(maxCacheMb) || maxCacheMb < 4) {
+        throw new SeqLoomError("INVALID_ARGUMENT", "--max-cache-mb must be an integer >= 4");
+      }
+      return await runMcpStdioServer({
+        sandbox: { allowRead, allowWrite },
+        cache: { maxBytes: maxCacheMb * 1024 * 1024 },
+      });
     }
 
     throw new SeqLoomError("INVALID_ARGUMENT", `Unknown command: '${command}'. Run 'seqloom --help'.`);

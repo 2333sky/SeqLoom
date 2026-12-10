@@ -10,6 +10,7 @@ const TARGETS = [
   { name: "seqloom/renderer (Canvas2D + core, base embed)", entry: "src/renderer/index.ts", budgetGzipKiB: 35 },
   { name: "seqloom/worker (lazy Worker chunk)", entry: "src/worker/entry.ts" },
   { name: "seqloom/export (SVG figure exporter, browser)", entry: "src/export/svg.ts" },
+  { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts" },
 ];
 
 async function measure(target) {

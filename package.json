@@ -9,7 +9,8 @@
     "node": ">=22.13.0"
   },
   "bin": {
-    "seqloom": "./bin/seqloom.mjs"
+    "seqloom": "./bin/seqloom.mjs",
+    "seqloom-mcp": "./bin/seqloom-mcp.mjs"
   },
   "exports": {
     ".": "./src/index.ts",
@@ -17,12 +18,16 @@
     "./parsers": "./src/parsers/index.ts",
     "./export": "./src/export/index.ts",
     "./worker": "./src/worker/index.ts",
-    "./renderer": "./src/renderer/index.ts"
+    "./renderer": "./src/renderer/index.ts",
+    "./viewer": "./src/viewer/index.ts",
+    "./react": "./src/react/index.ts",
+    "./mcp": "./src/mcp/index.ts"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
+    "build:studio": "node apps/studio/build-studio.mjs",
     "bench:bundle": "node benchmarks/bundle-size.mjs",
     "bench:browser": "node benchmarks/browser-bench.mjs"
   },
