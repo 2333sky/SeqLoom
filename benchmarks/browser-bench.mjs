@@ -1,0 +1,365 @@
+/**
+ * Real Headless Chromium Benchmark (SL-AC07, P1 #11):
+ * Explicitly separates:
+ *  1. Synchronous Canvas2D draw micro-benchmark (LOD 1 & LOD 2 draw time ms, NOT equated to presented FPS)
+ *  2. Real end-to-end `createViewer` + Web Worker load-to-interactive + continuous requestAnimationFrame scroll intervals.
+ */
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import * as esbuild from "esbuild";
+
+const ROOT = resolve(import.meta.dirname, "..");
+
+const HARNESS_CODE = `
+import {
+  parseAlignment,
+  createIdentityProjection,
+  codeToChar,
+  resolveCellColor,
+} from "./src/index.ts";
+import {
+  MatrixCanvasRenderer,
+  OverlayCanvasRenderer,
+  ViewportGeometry,
+} from "./src/renderer/index.ts";
+import { createViewer } from "./src/viewer/index.ts";
+import { computeCompactColumnSummary } from "./src/worker/index.ts";
+
+function buildA3m(rows, width) {
+  const base = "ACDEFGHIKLMNPQRSTVWY".repeat(Math.ceil(width / 20)).slice(0, width);
+  const alt = "ACDE-GHIKLMNPQRSTVWY".repeat(Math.ceil(width / 20)).slice(0, width);
+  const ins = base.slice(0, 80) + "gggg" + base.slice(80);
+  const lines = new Array(rows * 2);
+  for (let i = 0; i < rows; i++) {
+    lines[i * 2] = ">seq_" + i;
+    lines[i * 2 + 1] = i % 5 === 0 ? ins : (i % 3 === 0 ? alt : base);
+  }
+  return lines.join("\\n");
+}
+
+function percentile(sorted, p) {
+  if (sorted.length === 0) return 0;
+  const idx = Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length));
+  return sorted[idx];
+}
+
+function measureSyncDraw(fn, frames = 40) {
+  for (let i = 0; i < 5; i++) fn(i);
+  const times = [];
+  for (let i = 0; i < frames; i++) {
+    const t0 = performance.now();
+    fn(i);
+    times.push(performance.now() - t0);
+  }
+  times.sort((a, b) => a - b);
+  return {
+    medianDrawMs: Number(percentile(times, 50).toFixed(2)),
+    p95DrawMs: Number(percentile(times, 95).toFixed(2)),
+  };
+}
+
+function renderVirtualSvgFrame(svgEl, model, proj, vp) {
+  const range = vp.getVisibleRange();
+  const cellW = vp.cellWidth;
+  const cellH = vp.cellHeight;
+  const parts = [];
+  for (let vr = range.rowStart; vr < range.rowEnd; vr++) {
+    const origRow = proj.visibleRows[vr];
+    const y = vp.rowToViewportY(vr);
+    for (let vc = range.colStart; vc < range.colEnd; vc++) {
+      const origCol = proj.visibleCols[vc];
+      const code = model.codeAtUnchecked(origRow, origCol - 1);
+      const col = resolveCellColor("clustal", { code });
+      const x = vp.colToViewportX(vc);
+      parts.push('<rect x="' + x + '" y="' + y + '" width="' + cellW + '" height="' + cellH + '" fill="' + col.bg + '"/>');
+      parts.push('<text x="' + (x + cellW / 2) + '" y="' + (y + cellH / 2) + '" font-size="11" fill="' + col.fg + '">' + codeToChar(code) + '</text>');
+    }
+  }
+  svgEl.innerHTML = parts.join("");
+  void svgEl.getBoundingClientRect();
+}
+
+async function runRealViewerRafBench(text) {
+  const host = document.createElement("div");
+  host.style.width = "1160px";
+  host.style.height = "680px";
+  document.body.appendChild(host);
+
+  const tStart = performance.now();
+  const viewer = createViewer(host, { presentation: "studio", theme: "light" });
+  await viewer.controller.load(text, { format: "a3m" });
+  const loadToInteractiveMs = performance.now() - tStart;
+  const workerActive = viewer.controller.workerActive;
+
+  // Measure real requestAnimationFrame intervals during continuous scroll updates
+  const rafDeltas = [];
+  await new Promise((resolveRaf) => {
+    let prev = performance.now();
+    let count = 0;
+    const step = (now) => {
+      if (count > 0) rafDeltas.push(now - prev);
+      prev = now;
+      const vp = viewer.controller.viewport;
+      viewer.dispatch({
+        type: "setScroll",
+        x: (count * 173) % Math.max(1, vp.maxScrollX),
+        y: (count * 1217) % Math.max(1, vp.maxScrollY),
+      });
+      count++;
+      if (count < 30) requestAnimationFrame(step);
+      else resolveRaf();
+    };
+    requestAnimationFrame(step);
+  });
+
+  rafDeltas.sort((a, b) => a - b);
+  const res = {
+    workerActive,
+    loadToInteractiveMs: Number(loadToInteractiveMs.toFixed(1)),
+    rafIntervalMedianMs: Number(percentile(rafDeltas, 50).toFixed(2)),
+    rafIntervalP95Ms: Number(percentile(rafDeltas, 95).toFixed(2)),
+  };
+
+  viewer.dispose();
+  host.remove();
+  return res;
+}
+
+async function runDataset(rows, width) {
+  const text = buildA3m(rows, width);
+  const realViewerE2E = await runRealViewerRafBench(text);
+
+  const t0 = performance.now();
+  const model = parseAlignment(text, { format: "a3m" });
+  const parseMs = performance.now() - t0;
+
+  const t1 = performance.now();
+  const summary = computeCompactColumnSummary(model);
+  const summaryMs = performance.now() - t1;
+
+  const proj = createIdentityProjection(model);
+  const vw = 1000;
+  const vh = 600;
+  const dpr = 2;
+
+  const canvas = document.createElement("canvas");
+  canvas.width = vw * dpr;
+  canvas.height = vh * dpr;
+  document.body.appendChild(canvas);
+  const ctx = canvas.getContext("2d");
+
+  const overlayCanvas = document.createElement("canvas");
+  overlayCanvas.width = vw * dpr;
+  overlayCanvas.height = vh * dpr;
+  document.body.appendChild(overlayCanvas);
+  const octx = overlayCanvas.getContext("2d");
+
+  const svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svgEl.setAttribute("width", String(vw));
+  svgEl.setAttribute("height", String(vh));
+  document.body.appendChild(svgEl);
+
+  const renderer = new MatrixCanvasRenderer();
+  const overlay = new OverlayCanvasRenderer();
+
+  const vp1 = new ViewportGeometry({ viewportWidth: vw, viewportHeight: vh, cellWidth: 14, cellHeight: 18, dpr });
+  vp1.syncProjection(proj);
+  const drawLod1 = measureSyncDraw((i) => {
+    vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
+    renderer.render(ctx, { model, projection: proj, viewport: vp1, palette: "clustal", referenceRow: 0, summary });
+  }, 35);
+
+  const overlayBench = measureSyncDraw((i) => {
+    overlay.render(octx, vp1, proj, {
+      selection: { kind: "column", column: 1 + (i % 60) },
+      hoveredCell: { visibleRow: i % 30, visibleCol: i % 60 },
+      focusedCell: { origRow: i % 30, column: 1 + (i % 60) },
+    });
+  }, 35);
+
+  const vp2 = new ViewportGeometry({ viewportWidth: vw, viewportHeight: vh, cellWidth: 1.5, cellHeight: 2, dpr });
+  vp2.syncProjection(proj);
+  const drawLod2 = measureSyncDraw((i) => {
+    vp2.setScroll((i * 41) % Math.max(1, vp2.maxScrollX), (i * 211) % Math.max(1, vp2.maxScrollY));
+    renderer.render(ctx, { model, projection: proj, viewport: vp2, palette: "clustal", referenceRow: 0, summary });
+  }, 25);
+
+  const svgBaseline = measureSyncDraw((i) => {
+    vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
+    renderVirtualSvgFrame(svgEl, model, proj, vp1);
+  }, 12);
+
+  const heapMiB = performance.memory ? Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
+
+  renderer.dispose();
+  canvas.remove();
+  overlayCanvas.remove();
+  svgEl.remove();
+
+  return {
+    dataset: rows + "x" + width,
+    environment: { userAgent: navigator.userAgent, dpr },
+    slabs: model.slabCount,
+    totalInsertions: model.totalInsertions,
+    syncParseMs: Number(parseMs.toFixed(1)),
+    syncSummaryMs: Number(summaryMs.toFixed(1)),
+    realViewerWorkerE2E: realViewerE2E,
+    drawMicrobench: {
+      canvasLod1_14x18_dpr2: drawLod1,
+      canvasLod2_pixelOverview: drawLod2,
+      overlaySelect: overlayBench,
+      virtualSvgBaseline_14x18: svgBaseline,
+      drawSpeedupCanvasVsSvg: Number((svgBaseline.medianDrawMs / Math.max(0.01, drawLod1.medianDrawMs)).toFixed(1)),
+    },
+    jsHeapMiB: heapMiB,
+  };
+}
+
+window.__runBench = async () => {
+  const results = [];
+  results.push(await runDataset(5000, 2000));
+  results.push(await runDataset(10000, 2000));
+  return results;
+};
+`;
+
+async function runCdpBenchmark() {
+  const workerBuilt = await esbuild.build({
+    entryPoints: [resolve(ROOT, "src/worker/entry.ts")],
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    write: false,
+  });
+  const built = await esbuild.build({
+    stdin: { contents: HARNESS_CODE, resolveDir: ROOT, loader: "ts" },
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    write: false,
+  });
+
+  const workerLiteral = JSON.stringify(workerBuilt.outputFiles[0].text).replaceAll("</script>", "<\\/script>");
+  const jsBundle = built.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
+  const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};</script><script>${jsBundle}</script></body></html>`;
+
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(html);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  const url = `http://127.0.0.1:${port}/`;
+
+  const userDataDir = mkdtempSync(join(tmpdir(), "seqloom-chrome-"));
+  const chrome = spawn(
+    "/usr/bin/google-chrome",
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--window-size=1280,800",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userDataDir}`,
+      url,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+
+  try {
+    const wsUrl = await new Promise((resolveWs, rejectWs) => {
+      let buf = "";
+      const timer = setTimeout(() => rejectWs(new Error("Timed out waiting for Chrome DevTools")), 15_000);
+      chrome.stderr.on("data", (chunk) => {
+        buf += chunk.toString();
+        const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(buf);
+        if (m) {
+          clearTimeout(timer);
+          resolveWs(m[1]);
+        }
+      });
+      chrome.on("exit", (code) => {
+        clearTimeout(timer);
+        rejectWs(new Error(`Chrome exited early with code ${code}: ${buf}`));
+      });
+    });
+
+    const httpBase = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "");
+    let pageWsUrl = null;
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const resp = await fetch(`${httpBase}/json/list`);
+      const targets = await resp.json();
+      const page = targets.find((t) => t.type === "page" && t.url.startsWith("http://127.0.0.1"));
+      if (page?.webSocketDebuggerUrl) {
+        pageWsUrl = page.webSocketDebuggerUrl;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    if (!pageWsUrl) throw new Error("Failed to find Chrome page target");
+
+    const ws = new WebSocket(pageWsUrl);
+    await new Promise((res, rej) => {
+      ws.addEventListener("open", res, { once: true });
+      ws.addEventListener("error", rej, { once: true });
+    });
+
+    let msgId = 0;
+    const sendCdp = (method, params = {}) =>
+      new Promise((res, rej) => {
+        const id = ++msgId;
+        const onMsg = (ev) => {
+          const msg = JSON.parse(ev.data);
+          if (msg.id === id) {
+            ws.removeEventListener("message", onMsg);
+            if (msg.error) rej(new Error(msg.error.message));
+            else res(msg.result);
+          }
+        };
+        ws.addEventListener("message", onMsg);
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    for (let i = 0; i < 30; i++) {
+      const check = await sendCdp("Runtime.evaluate", {
+        expression: "typeof window.__runBench",
+        returnByValue: true,
+      });
+      if (check.result?.value === "function") break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+
+    const evalRes = await sendCdp("Runtime.evaluate", {
+      expression: "window.__runBench()",
+      awaitPromise: true,
+      returnByValue: true,
+    });
+
+    ws.close();
+
+    if (evalRes.exceptionDetails) {
+      throw new Error(`Browser benchmark exception: ${JSON.stringify(evalRes.exceptionDetails)}`);
+    }
+
+    console.log("\n=== SeqLoom Real Headless Chromium E2E + Draw Micro-Benchmark ===");
+    console.log(JSON.stringify(evalRes.result.value, null, 2));
+  } finally {
+    const exited = new Promise((r) => chrome.once("exit", r));
+    chrome.kill("SIGKILL");
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
+    server.close();
+    try {
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {}
+  }
+}
+
+await runCdpBenchmark();

@@ -1,0 +1,72 @@
+name: Studio screenshots
+
+on:
+  push:
+    branches: [feat/alignment-engine-foundation]
+    paths:
+      - 'src/**'
+      - 'apps/studio/**'
+      - 'scripts/capture-studio.py'
+      - '.github/workflows/studio-screenshots.yml'
+      - 'package.json'
+      - 'package-lock.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture:
+    # Only trusted, same-repository branches can generate documentation commits.
+    if: github.ref == 'refs/heads/feat/alignment-engine-foundation' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - run: npm run build:studio
+      - run: |
+          python -m pip install playwright==1.65.3
+          python -m playwright install --with-deps chromium
+      - run: python scripts/capture-studio.py --update-readme
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-screenshots
+          path: |
+            docs/assets/studio-light.png
+            docs/assets/studio-dark.png
+          if-no-files-found: error
+      - name: Commit verified screenshots to development branch
+        if: github.ref == 'refs/heads/feat/alignment-engine-foundation'
+        env:
+          TARGET_BRANCH: ${{ github.ref_name }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          current="$(git ls-remote origin "refs/heads/$TARGET_BRANCH" | cut -f1)"
+          if [ "$current" != "$SOURCE_SHA" ]; then
+            echo "Branch advanced; skip stale screenshot commit."
+            exit 0
+          fi
+          git add README.md docs/assets/studio-light.png docs/assets/studio-dark.png
+          if git diff --cached --quiet; then
+            echo "Screenshots unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: capture actual SeqLoom Studio light and dark screenshots"
+          git push origin "HEAD:refs/heads/$TARGET_BRANCH"

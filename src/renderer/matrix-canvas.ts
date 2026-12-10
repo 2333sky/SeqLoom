@@ -1,0 +1,394 @@
+import type { AlignmentModel } from "../core/model.ts";
+import type { PaletteName } from "../core/palettes.ts";
+import type { Projection } from "../core/projection.ts";
+import { columnStatistics, type ColumnStatistics } from "../core/statistics.ts";
+import type { CompactColumnSummary } from "../worker/protocol.ts";
+import { PaletteColorLUT, packRgba } from "./color-lut.ts";
+import { MonochromeGlyphAtlas } from "./glyph-atlas.ts";
+import type { LodMode, ViewportGeometry } from "./viewport.ts";
+
+export interface MatrixRenderOptions {
+  readonly model: AlignmentModel;
+  readonly projection: Projection;
+  readonly viewport: ViewportGeometry;
+  readonly palette: PaletteName;
+  readonly referenceRow: number;
+  readonly summary?: CompactColumnSummary | null;
+  readonly fontFamily?: string;
+  readonly backgroundColor?: string;
+  readonly breakLineColor?: string;
+}
+
+export interface RenderFrameMetrics {
+  readonly lod: LodMode;
+  readonly visibleRows: number;
+  readonly visibleCols: number;
+  readonly drawCalls: number;
+  readonly durationMs: number;
+}
+
+export interface Canvas2DContextLike {
+  fillStyle: string | CanvasGradient | CanvasPattern;
+  strokeStyle: string | CanvasGradient | CanvasPattern;
+  lineWidth: number;
+  clearRect(x: number, y: number, w: number, h: number): void;
+  fillRect(x: number, y: number, w: number, h: number): void;
+  drawImage(
+    image: unknown,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    dx: number,
+    dy: number,
+    dw: number,
+    dh: number,
+  ): void;
+  createImageData(w: number, h: number): ImageData;
+  putImageData(imageData: ImageData, dx: number, dy: number): void;
+  save(): void;
+  restore(): void;
+  scale(x: number, y: number): void;
+  setTransform(a: number, b: number, c: number, d: number, e: number, f: number): void;
+  beginPath(): void;
+  moveTo(x: number, y: number): void;
+  lineTo(x: number, y: number): void;
+  stroke(): void;
+  setLineDash(segments: number[]): void;
+}
+
+const DEFAULT_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+
+/**
+ * Dual-LOD Canvas2D matrix renderer:
+ * - LOD 1 (cellWidth >= 4px): color-batched fillRect + MonochromeGlyphAtlas (56 glyphs).
+ * - LOD 2 (cellWidth < 4px): reusable Uint32Array ImageData direct pixel buffer (1 putImageData blit).
+ */
+export class MatrixCanvasRenderer {
+  readonly #atlas: MonochromeGlyphAtlas;
+  #lut: PaletteColorLUT | null = null;
+  #pixelBuffer: ImageData | null = null;
+  #pixelU32: Uint32Array | null = null;
+  #pixelW = 0;
+  #pixelH = 0;
+
+  // Reusable color -> flat [x, y, x, y, ...] batch map to reduce GC pressure across frames
+  readonly #batches = new Map<string, number[]>();
+  // Cached visible column stats for ClustalX (keyed by orig 1-based col)
+  readonly #colStatsCache = new Map<number, ColumnStatistics>();
+  #colStatsModel: AlignmentModel | null = null;
+
+  constructor(atlas?: MonochromeGlyphAtlas) {
+    this.#atlas = atlas ?? new MonochromeGlyphAtlas();
+  }
+
+  get atlas(): MonochromeGlyphAtlas {
+    return this.#atlas;
+  }
+
+  #getLut(palette: PaletteName): PaletteColorLUT {
+    if (!this.#lut || this.#lut.palette !== palette) {
+      this.#lut = new PaletteColorLUT(palette);
+    }
+    return this.#lut;
+  }
+
+  #getColStats(model: AlignmentModel, origCol: number): ColumnStatistics {
+    if (this.#colStatsModel !== model) {
+      this.#colStatsCache.clear();
+      this.#colStatsModel = model;
+    }
+    let stats = this.#colStatsCache.get(origCol);
+    if (!stats) {
+      stats = columnStatistics(model, origCol);
+      this.#colStatsCache.set(origCol, stats);
+    }
+    return stats;
+  }
+
+  render(ctx: Canvas2DContextLike, opts: MatrixRenderOptions): RenderFrameMetrics {
+    const t0 = performance.now();
+    const { viewport, model, projection, palette, referenceRow, summary } = opts;
+    const dpr = viewport.dpr;
+    const vw = viewport.viewportWidth;
+    const vh = viewport.viewportHeight;
+    const lod = viewport.getLodMode();
+
+    const range = viewport.getVisibleRange();
+    const visRows = Math.max(0, range.rowEnd - range.rowStart);
+    const visCols = Math.max(0, range.colEnd - range.colStart);
+
+    if (lod === "pixel") {
+      const drawCalls = this.#renderPixelLod(ctx, opts, range.rowStart, range.rowEnd, range.colStart, range.colEnd);
+      return {
+        lod,
+        visibleRows: visRows,
+        visibleCols: visCols,
+        drawCalls,
+        durationMs: performance.now() - t0,
+      };
+    }
+
+    // LOD 1: Glyph mode (logical CSS coordinates scaled by DPR)
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (opts.backgroundColor) {
+      ctx.fillStyle = opts.backgroundColor;
+      ctx.fillRect(0, 0, vw, vh);
+    } else {
+      ctx.clearRect(0, 0, vw, vh);
+    }
+
+    if (visRows === 0 || visCols === 0) {
+      return { lod, visibleRows: 0, visibleCols: 0, drawCalls: 1, durationMs: performance.now() - t0 };
+    }
+
+    const lut = this.#getLut(palette);
+    const cellW = viewport.cellWidth;
+    const cellH = viewport.cellHeight;
+    const drawGlyphs = cellW >= 7 && cellH >= 9;
+    const fontFamily = opts.fontFamily ?? DEFAULT_FONT;
+    const atlasReady = drawGlyphs
+      ? this.#atlas.ensure({ cellWidth: cellW, cellHeight: cellH, dpr, fontFamily })
+      : false;
+
+    const needsClustalX = palette === "clustalx";
+    const needsRef = palette === "identity" || palette === "blosum62";
+    const conservationArr = summary?.conservation ?? null;
+
+    // Reset reusable batch lists without discarding array allocations
+    for (const arr of this.#batches.values()) arr.length = 0;
+
+    // Pre-compute visible column X positions and optional ClustalX stats once per column
+    const colXs = new Float64Array(visCols);
+    const colOrigZero = new Uint32Array(visCols);
+    const colCons = new Float32Array(visCols);
+    const colStatsArr: (ColumnStatistics | undefined)[] | null = needsClustalX ? new Array(visCols) : null;
+    const refCodes = needsRef ? new Uint8Array(visCols) : null;
+
+    for (let i = 0; i < visCols; i++) {
+      const vc = range.colStart + i;
+      const origCol = projection.visibleCols[vc];
+      const origColZero = origCol - 1;
+      colXs[i] = viewport.colToViewportX(vc);
+      colOrigZero[i] = origColZero;
+      if (conservationArr) {
+        colCons[i] = conservationArr[origColZero];
+      } else if (palette === "conservation") {
+        colCons[i] = this.#getColStats(model, origCol).conservation;
+      }
+      if (colStatsArr) {
+        colStatsArr[i] = this.#getColStats(model, origCol);
+      }
+      if (refCodes) {
+        refCodes[i] = model.codeAtUnchecked(referenceRow, origColZero);
+      }
+    }
+
+    // Store glyph draw specs flat if atlas is active: [code, fgTone, x, y]
+    const glyphQueue: number[] = [];
+
+    for (let vr = range.rowStart; vr < range.rowEnd; vr++) {
+      const origRow = projection.visibleRows[vr];
+      const y = viewport.rowToViewportY(vr);
+      for (let i = 0; i < visCols; i++) {
+        const code = model.codeAtUnchecked(origRow, colOrigZero[i]);
+        const refCode = refCodes ? refCodes[i] : 0;
+        const color = lut.resolve(
+          code,
+          refCode,
+          colCons[i],
+          colStatsArr ? colStatsArr[i] : undefined,
+        );
+        const x = colXs[i];
+        if (color.bgCss !== "transparent") {
+          let batch = this.#batches.get(color.bgCss);
+          if (!batch) {
+            batch = [];
+            this.#batches.set(color.bgCss, batch);
+          }
+          batch.push(x, y);
+        }
+        if (atlasReady) {
+          glyphQueue.push(code, color.fgTone, x, y);
+        }
+      }
+    }
+
+    let drawCalls = 1; // background clear/fill
+
+    // Pass 1: Color-batched background rects (minimal ctx.fillStyle changes)
+    const rectW = cellW + 0.35; // slight overlap avoids subpixel hairline seams at fractional zoom
+    const rectH = cellH + 0.35;
+    for (const [bg, coords] of this.#batches) {
+      if (coords.length === 0) continue;
+      ctx.fillStyle = bg;
+      for (let k = 0; k < coords.length; k += 2) {
+        ctx.fillRect(coords[k], coords[k + 1], rectW, rectH);
+        drawCalls++;
+      }
+    }
+
+    // Pass 2: Composite monochrome glyphs from 56-glyph atlas
+    if (atlasReady && this.#atlas.canvas) {
+      const atlasCanvas = this.#atlas.canvas;
+      const gw = this.#atlas.glyphPhysicalWidth;
+      const gh = this.#atlas.glyphPhysicalHeight;
+      for (let k = 0; k < glyphQueue.length; k += 4) {
+        const code = glyphQueue[k];
+        const tone = glyphQueue[k + 1];
+        const dx = glyphQueue[k + 2];
+        const dy = glyphQueue[k + 3];
+        ctx.drawImage(atlasCanvas, code * gw, tone * gh, gw, gh, dx, dy, cellW, cellH);
+        drawCalls++;
+      }
+    }
+
+    // Pass 3: Non-contiguous column break markers
+    if (viewport.columnBreaks.length > 0 && viewport.breakGapPx > 0) {
+      ctx.save();
+      ctx.strokeStyle = opts.breakLineColor ?? "#94a3b8";
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      const topY = Math.max(0, viewport.rowToViewportY(range.rowStart));
+      const botY = Math.min(vh, viewport.rowToViewportY(range.rowEnd));
+      for (const breakVc of viewport.columnBreaks) {
+        if (breakVc < range.colStart || breakVc > range.colEnd) continue;
+        const bx = viewport.colToViewportX(breakVc) - viewport.breakGapPx / 2;
+        if (bx < 0 || bx > vw) continue;
+        ctx.moveTo(bx, topY);
+        ctx.lineTo(bx, botY);
+      }
+      ctx.stroke();
+      ctx.restore();
+      drawCalls++;
+    }
+
+    return {
+      lod,
+      visibleRows: visRows,
+      visibleCols: visCols,
+      drawCalls,
+      durationMs: performance.now() - t0,
+    };
+  }
+
+  /**
+   * LOD 2 (cellWidth < 4px): direct Uint32Array pixel write into reusable ImageData.
+   * Renders thousands of visible columns/rows in a single putImageData blit (< 2 ms).
+   */
+  #renderPixelLod(
+    ctx: Canvas2DContextLike,
+    opts: MatrixRenderOptions,
+    rowStart: number,
+    rowEnd: number,
+    colStart: number,
+    colEnd: number,
+  ): number {
+    const { viewport, model, projection, palette, referenceRow, summary } = opts;
+    const pw = Math.max(1, Math.floor(viewport.viewportWidth));
+    const ph = Math.max(1, Math.floor(viewport.viewportHeight));
+
+    if (!this.#pixelBuffer || this.#pixelW !== pw || this.#pixelH !== ph) {
+      this.#pixelBuffer = ctx.createImageData(pw, ph);
+      this.#pixelU32 = new Uint32Array(this.#pixelBuffer.data.buffer);
+      this.#pixelW = pw;
+      this.#pixelH = ph;
+    }
+
+    const u32 = this.#pixelU32!;
+    const bgAbgr = packRgba(255, 255, 255, 255);
+    u32.fill(bgAbgr);
+
+    if (rowEnd <= rowStart || colEnd <= colStart) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.putImageData(this.#pixelBuffer, 0, 0);
+      return 1;
+    }
+
+    const lut = this.#getLut(palette);
+    const needsClustalX = palette === "clustalx";
+    const needsRef = palette === "identity" || palette === "blosum62";
+    const conservationArr = summary?.conservation ?? null;
+
+    // Pre-map every viewport X pixel -> orig 0-based col (or -1 if break gap / out of bounds)
+    const xToOrigColZero = new Int32Array(pw).fill(-1);
+    const xCons = new Float32Array(pw);
+    const xRefCode = needsRef ? new Uint8Array(pw) : null;
+    const xColStats: (ColumnStatistics | undefined)[] | null = needsClustalX ? new Array(pw) : null;
+
+    for (let px = 0; px < pw; px++) {
+      const vx = viewport.scrollX + px;
+      if (vx >= viewport.totalWidth) break;
+      const vc = viewport.virtualXToColFloor(vx);
+      const colLeft = viewport.colToVirtualX(vc);
+      if (vx < colLeft || vx >= colLeft + viewport.cellWidth) continue; // inside break gap
+      const origCol = projection.visibleCols[vc];
+      const origColZero = origCol - 1;
+      xToOrigColZero[px] = origColZero;
+      if (conservationArr) xCons[px] = conservationArr[origColZero];
+      else if (palette === "conservation") xCons[px] = this.#getColStats(model, origCol).conservation;
+      if (xRefCode) xRefCode[px] = model.codeAtUnchecked(referenceRow, origColZero);
+      if (xColStats) xColStats[px] = this.#getColStats(model, origCol);
+    }
+
+    // Write rows directly into ABGR Uint32Array (with row-repeat copyWithin + static LUT fast path)
+    const totalHeight = viewport.totalHeight;
+    const cellH = viewport.cellHeight;
+    const numRows = projection.visibleRows.length;
+    const isStatic = lut.isStatic;
+    const staticAbgr = lut.bgAbgr;
+    let prevVr = -1;
+
+    for (let py = 0; py < ph; py++) {
+      const vy = viewport.scrollY + py;
+      if (vy >= totalHeight) break;
+      const vr = Math.floor(vy / cellH);
+      if (vr < 0 || vr >= numRows) continue;
+      const rowOff = py * pw;
+
+      // Reuse identical scanline when cellHeight > 1px (instant typed-array memcpy)
+      if (vr === prevVr) {
+        u32.copyWithin(rowOff, rowOff - pw, rowOff);
+        continue;
+      }
+      prevVr = vr;
+
+      const origRow = projection.visibleRows[vr];
+      if (isStatic) {
+        for (let px = 0; px < pw; px++) {
+          const origColZero = xToOrigColZero[px];
+          if (origColZero < 0) continue;
+          u32[rowOff + px] = staticAbgr[model.codeAtUnchecked(origRow, origColZero)];
+        }
+      } else {
+        for (let px = 0; px < pw; px++) {
+          const origColZero = xToOrigColZero[px];
+          if (origColZero < 0) continue;
+          const code = model.codeAtUnchecked(origRow, origColZero);
+          const refCode = xRefCode ? xRefCode[px] : 0;
+          const color = lut.resolve(
+            code,
+            refCode,
+            xCons[px],
+            xColStats ? xColStats[px] : undefined,
+          );
+          u32[rowOff + px] = color.abgr;
+        }
+      }
+    }
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.putImageData(this.#pixelBuffer, 0, 0);
+    return 1;
+  }
+
+  dispose(): void {
+    this.#atlas.dispose();
+    this.#batches.clear();
+    this.#colStatsCache.clear();
+    this.#colStatsModel = null;
+    this.#pixelBuffer = null;
+    this.#pixelU32 = null;
+  }
+}

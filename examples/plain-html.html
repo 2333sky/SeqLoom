@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SeqLoom Plain HTML Multi-Instance Embed Example</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 16px; background: #f1f5f9; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; height: 420px; }
+    .controls { margin-bottom: 12px; display: flex; gap: 8px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 6px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h2>SeqLoom Host-Agnostic Multi-Instance Example (No React / No Platform Dependencies)</h2>
+  <div class="controls">
+    <button id="select-col3">Focus Col 3 on Viewer A (silent emit:false)</button>
+    <button id="toggle-compact">Toggle Viewer B Compact Mode</button>
+  </div>
+  <div class="grid">
+    <seqloom-viewer id="viewer-a" presentation="embedded" theme="light" palette="clustal"></seqloom-viewer>
+    <seqloom-viewer id="viewer-b" presentation="compact" theme="dark" palette="blosum62"></seqloom-viewer>
+  </div>
+  <pre id="event-log">Waiting for selection events...</pre>
+
+  <!-- Build browser bundle via: npm run build -->
+  <script type="module">
+    import { registerSeqLoomViewer } from "../dist/viewer/index.js";
+    registerSeqLoomViewer();
+
+    const a3mA = ">WT\nACDEFGHIKLMNPQ\n>hit1\nACgggDEFGHIKLMNPQ\n>hit2\nACDE-GHIKLMNPQ\n";
+    const fastaB = ">Seq1\nMKLVIDFGLAKSFG\n>Seq2\nMKLVVDFGLAR-FG\n";
+
+    const vA = document.getElementById("viewer-a");
+    const vB = document.getElementById("viewer-b");
+    const logEl = document.getElementById("event-log");
+
+    vA.source = a3mA;
+    vB.source = fastaB;
+
+    vA.addEventListener("seqloom-selection-changed", (e) => {
+      logEl.textContent = "Viewer A selection: " + JSON.stringify(e.detail);
+    });
+    vB.addEventListener("seqloom-selection-changed", (e) => {
+      logEl.textContent = "Viewer B selection: " + JSON.stringify(e.detail);
+    });
+
+    document.getElementById("select-col3").onclick = () => {
+      vA.dispatch({ type: "selection.set", target: { kind: "column", column: 3 }, focus: true, emit: false });
+    };
+    let compact = true;
+    document.getElementById("toggle-compact").onclick = () => {
+      compact = !compact;
+      vB.setAttribute("presentation", compact ? "compact" : "embedded");
+    };
+  </script>
+</body>
+</html>
