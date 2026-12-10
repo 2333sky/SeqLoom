@@ -1,0 +1,10 @@
+{
+  "name": "seqloom",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Scientific multiple sequence alignment visualization toolkit",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": { "test": "node --experimental-strip-types --test tests/*.test.mjs", "typecheck": "tsc --noEmit" },
+  "devDependencies": { "typescript": "5.8.3" }
+}
