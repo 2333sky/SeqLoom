@@ -18,6 +18,11 @@ A host-agnostic, high-performance, and scientifically rigorous multiple sequence
 - **Stateless CLI (`seqloom`)**:
   - Unix-friendly `inspect`, `rows`, `resolve`, `stats`, and `export` commands with `--json` output, stdin (`-`) and `.gz` support for Python/R/Shell/CI/Agent workflows.
 
+- **Web Worker Zero-Copy Pipeline (`seqloom/worker`)**:
+  - Dedicated Web Worker entrypoint ([src/worker/entry.ts](src/worker/entry.ts)) + [`AlignmentWorkerClient`](src/worker/client.ts) with generation monotonicity, automatic cancellation of superseded loads, stale-response rejection, and zero-copy `Transferable` delivery of Row-Slabs, CSR insertions, compact column summaries, and Minimap RGBA bitmaps.
+- **Canvas2D Three-Layer Decoupled Renderer (`seqloom/renderer`)**:
+  - Pure `ViewportGeometry` (virtual scrolling, non-contiguous column breaks, focal zoom, hit-testing), **Monochrome Alpha Glyph Atlas** (56 glyphs `< 64 KiB`, zero rebuilds across palette switches), dual-LOD `MatrixCanvasRenderer` (color-batched `fillRect` + glyph compositing for `cellWidth >= 4px`; reusable `Uint32Array` `ImageData` pixel buffer for zoomed-out `< 4px`), independent `OverlayCanvasRenderer`, viewport-clipped `TracksCanvasRenderer` (geometric `Path2D` Sequence Logos), and `MinimapCanvasRenderer`.
+
 ## Development
 
 Requires **Node.js 22.13+**.
@@ -27,6 +32,8 @@ npm install
 npm run typecheck
 npm test
 npm run build
+npm run bench:bundle   # esbuild min + gzip size audit
+npm run bench:browser  # real Headless Chromium 5k x 2k & 10k x 2k Canvas2D vs SVG benchmark
 ```
 
 ## Quick CLI Examples
@@ -49,6 +56,6 @@ node --experimental-strip-types bin/seqloom.mjs export homologs.a3m.gz --format 
 ## Roadmap
 
 - **M1 (Completed):** Core engine, 4 formats + `.gz`, coordinates, statistics, tracks, palettes, pure SVG/PNG export, stateless CLI.
-- **M2 (Next):** Web Worker pipeline, Canvas2D renderer (Monochrome Alpha Glyph Atlas + zoomed-out `ImageData` LOD + Overlay), Minimap, and 5k×2k / 10k×2k benchmarks.
-- **M3:** Embeddable `<seqloom-viewer>` SDK, `ViewerController`, Studio 3-column / Embedded / Compact layouts, `ViewState@1`, offline HTML.
+- **M2 (Completed):** Web Worker zero-copy pipeline, Canvas2D dual-LOD renderer (Monochrome Glyph Atlas + `ImageData` overview + Overlay + Tracks + Minimap), bundle audit, and real Chromium 5k×2k / 10k×2k benchmarks.
+- **M3 (Next):** Embeddable `<seqloom-viewer>` SDK, `ViewerController`, Studio 3-column / Embedded / Compact layouts, `ViewState@1`, offline HTML.
 - **M4:** Optional standard MCP Server (JSON-RPC 2.0 + read-only LRU cache + directory sandbox) and npm release engineering.

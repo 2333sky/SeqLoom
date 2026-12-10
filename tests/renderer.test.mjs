@@ -1,0 +1,206 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildProjection,
+  createIdentityProjection,
+  parseAlignment,
+} from "../src/index.ts";
+import {
+  MatrixCanvasRenderer,
+  MonochromeGlyphAtlas,
+  OverlayCanvasRenderer,
+  ViewportGeometry,
+  computeMinimapViewportRect,
+  minimapPointToScroll,
+} from "../src/renderer/index.ts";
+import { computeCompactColumnSummary } from "../src/worker/index.ts";
+
+/** Lightweight mock Canvas2D context for deterministic headless renderer unit tests. */
+function createMockCtx() {
+  const ops = {
+    fillRects: 0,
+    strokeRects: 0,
+    drawImages: 0,
+    putImageDatas: 0,
+    fillStyles: new Set(),
+    lastImageData: null,
+  };
+  let fillStyle = "";
+  let strokeStyle = "";
+  const ctx = {
+    get fillStyle() {
+      return fillStyle;
+    },
+    set fillStyle(v) {
+      fillStyle = String(v);
+      ops.fillStyles.add(fillStyle);
+    },
+    get strokeStyle() {
+      return strokeStyle;
+    },
+    set strokeStyle(v) {
+      strokeStyle = String(v);
+    },
+    lineWidth: 1,
+    font: "",
+    textAlign: "left",
+    textBaseline: "alphabetic",
+    clearRect() {},
+    fillRect() {
+      ops.fillRects++;
+    },
+    strokeRect() {
+      ops.strokeRects++;
+    },
+    fillText() {},
+    drawImage() {
+      ops.drawImages++;
+    },
+    createImageData(w, h) {
+      return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4), colorSpace: "srgb" };
+    },
+    putImageData(img) {
+      ops.putImageDatas++;
+      ops.lastImageData = img;
+    },
+    save() {},
+    restore() {},
+    scale() {},
+    setTransform() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    stroke() {},
+    setLineDash() {},
+  };
+  return { ctx, ops };
+}
+
+function createMockCanvasFactory() {
+  return (w, h) => {
+    const { ctx } = createMockCtx();
+    return { width: w, height: h, getContext: () => ctx };
+  };
+}
+
+test("SL-AC07: ViewportGeometry handles non-contiguous column breaks, hit-testing, focal zoom, and LOD switching", () => {
+  const model = parseAlignment(">r0\nACDEFGHIKL\n>r1\nACDEFGHIKL", { format: "fasta" });
+  const proj = buildProjection(model, { columnRanges: [[1, 3], [8, 10]] });
+  const vp = new ViewportGeometry({
+    viewportWidth: 200,
+    viewportHeight: 100,
+    cellWidth: 10,
+    cellHeight: 20,
+    breakGapPx: 12,
+  });
+  vp.syncProjection(proj);
+
+  // Cols 0,1,2 -> x=0,10,20; Break gap -> x=[30, 42); Cols 3,4,5 (orig 8,9,10) -> x=42,52,62
+  assert.equal(vp.colToVirtualX(2), 20);
+  assert.equal(vp.colToVirtualX(3), 42);
+  assert.equal(vp.totalWidth, 6 * 10 + 12);
+
+  // Hit-test cell vs break gap
+  const hitBefore = vp.pointToCell(25, 5, model, proj);
+  assert.equal(hitBefore?.origCol, 3);
+  const hitInGap = vp.pointToCell(35, 5, model, proj);
+  assert.equal(hitInGap, null); // gap between non-contiguous ranges must NOT return a fake column
+  const hitAfter = vp.pointToCell(45, 25, model, proj);
+  assert.equal(hitAfter?.origCol, 8);
+  assert.equal(hitAfter?.origRow, 1);
+
+  // LOD switch at cellWidth < 4px
+  assert.equal(vp.getLodMode(), "glyph");
+  vp.zoomAt(0.25, 0.5, 0, 0); // cellWidth becomes 2.5px
+  assert.equal(vp.getLodMode(), "pixel");
+
+  // Huge virtual height CSS scroll scaling (> 10M px)
+  vp.setDimensions(1_000_000, 100, []);
+  vp.cellHeight = 20; // 20,000,000 px virtual height
+  assert.equal(vp.getCssScrollHeight(), 10_000_000);
+  const midVirtual = vp.cssScrollTopToVirtualY(5_000_000);
+  assert.ok(midVirtual > 9_000_000 && midVirtual < 11_000_000);
+});
+
+test("SL-AC07 / SL-AC08: MonochromeGlyphAtlas builds once across palette switches (ClustalX/BLOSUM62/Conservation) & dual-LOD rendering", () => {
+  const model = parseAlignment(">r0\nACDEFGHIKL\n>r1\nACDF-GHIKL\n>r2\nACDE-GHIKL", { format: "fasta" });
+  const proj = createIdentityProjection(model);
+  const summary = computeCompactColumnSummary(model);
+  const atlas = new MonochromeGlyphAtlas(createMockCanvasFactory());
+  const renderer = new MatrixCanvasRenderer(atlas);
+  const vp = new ViewportGeometry({ viewportWidth: 140, viewportHeight: 60, cellWidth: 14, cellHeight: 18, dpr: 2 });
+  vp.syncProjection(proj);
+
+  // Render across 4 completely different palettes -> Glyph Atlas must build ONLY ONCE
+  for (const palette of ["clustal", "clustalx", "conservation", "blosum62", "identity"]) {
+    const { ctx, ops } = createMockCtx();
+    const m = renderer.render(ctx, {
+      model,
+      projection: proj,
+      viewport: vp,
+      palette,
+      referenceRow: 0,
+      summary,
+    });
+    assert.equal(m.lod, "glyph");
+    assert.equal(m.visibleRows, 3);
+    assert.equal(m.visibleCols, 10);
+    assert.equal(ops.drawImages, 30); // 3 rows x 10 cols
+    assert.equal(ops.putImageDatas, 0);
+  }
+  assert.equal(atlas.rebuildCount, 1);
+
+  // Switch to LOD 2 (pixel buffer mode: cellWidth = 2px) -> single putImageData blit!
+  vp.cellWidth = 2;
+  vp.cellHeight = 2;
+  const { ctx: pixelCtx, ops: pixelOps } = createMockCtx();
+  const pm = renderer.render(pixelCtx, {
+    model,
+    projection: proj,
+    viewport: vp,
+    palette: "clustal",
+    referenceRow: 0,
+    summary,
+  });
+  assert.equal(pm.lod, "pixel");
+  assert.equal(pixelOps.putImageDatas, 1);
+  assert.equal(pixelOps.drawImages, 0);
+  assert.equal(pm.drawCalls, 1);
+  // Top-left pixel (0,0) corresponds to 'A' in Clustal (#80a0f0 -> R=128, G=160, B=240)
+  assert.equal(pixelOps.lastImageData.data[0], 0x80);
+  assert.equal(pixelOps.lastImageData.data[1], 0xa0);
+  assert.equal(pixelOps.lastImageData.data[2], 0xf0);
+  assert.equal(pixelOps.lastImageData.data[3], 255);
+
+  renderer.dispose();
+});
+
+test("SL-AC07: OverlayCanvasRenderer renders selection, insertion boundary, hover, and focus independently + Minimap sync", () => {
+  const model = parseAlignment(">r0\nACDEFG\n>r1\nACgggDEFG", { format: "a3m" });
+  const proj = createIdentityProjection(model);
+  const vp = new ViewportGeometry({ viewportWidth: 200, viewportHeight: 100, cellWidth: 14, cellHeight: 18 });
+  vp.syncProjection(proj);
+
+  const overlay = new OverlayCanvasRenderer();
+  const { ctx, ops } = createMockCtx();
+  const calls = overlay.render(ctx, vp, proj, {
+    hoveredCell: { visibleRow: 0, visibleCol: 2 },
+    selection: { kind: "insertion-boundary", afterMatchColumn: 2, origRow: 1 },
+    focusedCell: { origRow: 1, column: 3 },
+  });
+  assert.ok(calls >= 4);
+  assert.equal(ops.strokeRects, 1); // focus ring
+
+  // Minimap viewport rect + click-to-scroll
+  const bigVp = new ViewportGeometry({ viewportWidth: 500, viewportHeight: 300, cellWidth: 10, cellHeight: 10 });
+  bigVp.setDimensions(1000, 200, []);
+  bigVp.setScroll(500, 2500);
+  const rect = computeMinimapViewportRect(bigVp, 200, 100);
+  assert.ok(Math.abs(rect.x - 50) < 0.1);
+  assert.ok(Math.abs(rect.y - 25) < 0.1);
+
+  const target = minimapPointToScroll(100, 50, 200, 100, bigVp);
+  assert.ok(Math.abs(target.scrollX - (1000 - 250)) < 1);
+  assert.ok(Math.abs(target.scrollY - (5000 - 150)) < 1);
+});

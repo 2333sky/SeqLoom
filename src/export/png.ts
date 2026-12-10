@@ -156,7 +156,8 @@ export async function renderFigurePng(
 
   let ResvgCtor: ResvgConstructor | undefined;
   try {
-    const mod = await import("@resvg/resvg-js");
+    const resvgPkg = "@resvg/resvg-js";
+    const mod = (await import(/* @vite-ignore */ resvgPkg)) as { Resvg?: unknown };
     ResvgCtor = mod.Resvg as unknown as ResvgConstructor;
   } catch {
     throw new SeqLoomError(

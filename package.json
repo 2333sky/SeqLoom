@@ -15,18 +15,23 @@
     ".": "./src/index.ts",
     "./core": "./src/core/index.ts",
     "./parsers": "./src/parsers/index.ts",
-    "./export": "./src/export/index.ts"
+    "./export": "./src/export/index.ts",
+    "./worker": "./src/worker/index.ts",
+    "./renderer": "./src/renderer/index.ts"
   },
   "scripts": {
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json"
+    "build": "tsc -p tsconfig.build.json",
+    "bench:bundle": "node benchmarks/bundle-size.mjs",
+    "bench:browser": "node benchmarks/browser-bench.mjs"
   },
   "optionalDependencies": {
     "@resvg/resvg-js": "^2.6.2"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "esbuild": "^0.28.2",
     "typescript": "5.8.3"
   }
 }
