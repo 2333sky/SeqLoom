@@ -18,7 +18,18 @@ SeqLoom is a host-agnostic multiple sequence alignment (MSA) visualization and a
 **[Open SeqLoom Studio online](https://2333sky.github.io/SeqLoom/)** — GitHub Pages deployment is configured; the link becomes available after Pages is enabled and the deployment workflow succeeds on `main`. The hosted demo is the same standalone Studio as the local build, not a mockup. It runs in the browser with a bundled synthetic alignment; no server-side analysis or file upload is required by the Studio.
 
 <!-- studio-screenshots:start -->
-Real light and dark Studio screenshots will be added here by the screenshot workflow after successful Chromium capture.
+### Studio — light theme
+
+![SeqLoom Studio light theme: three-column alignment viewer with sequence logo, conservation, annotation tracks and site inspector](docs/assets/studio-light.png)
+
+<details>
+<summary>Dark theme</summary>
+
+![SeqLoom Studio dark theme with the same synthetic alignment and selected site](docs/assets/studio-dark.png)
+
+</details>
+
+*Actual Chromium screenshots of the built Studio, using the bundled synthetic A3M and demonstration annotations. No biological measurement is implied by the example.*
 <!-- studio-screenshots:end -->
 
 See [demo deployment and screenshot instructions](docs/DEMO.md) for the current preview process.
