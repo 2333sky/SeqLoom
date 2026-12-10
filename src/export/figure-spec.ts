@@ -61,21 +61,17 @@ export const DEFAULT_EXPORT_LIMITS: ExportLimits = Object.freeze({
 
 export function validateFigureSpec(spec: FigureSpec): void {
   if (!spec || spec.schemaVersion !== 1) {
-    throw new SeqLoomError(
-      "INVALID_ARGUMENT",
-      `Unsupported FigureSpec schemaVersion: ${String((spec as { schemaVersion?: unknown })?.schemaVersion)}`,
-    );
+    throw new SeqLoomError("INVALID_ARGUMENT", `Unsupported FigureSpec schemaVersion: ${String((spec as { schemaVersion?: unknown })?.schemaVersion)}`);
   }
   if (spec.png && spec.png.dpi !== 300 && spec.png.dpi !== 600 && spec.png.dpi !== 1200) {
     throw new SeqLoomError("INVALID_ARGUMENT", `PNG dpi must be 300, 600, or 1200; got ${String(spec.png.dpi)}`);
   }
-  if (spec.layout?.widthMm !== undefined && (!Number.isFinite(spec.layout.widthMm) || spec.layout.widthMm <= 0)) {
-    throw new SeqLoomError("INVALID_ARGUMENT", "layout.widthMm must be a positive finite number");
-  }
-  if (spec.layout?.cellWidthPx !== undefined && (!Number.isFinite(spec.layout.cellWidthPx) || spec.layout.cellWidthPx <= 0)) {
-    throw new SeqLoomError("INVALID_ARGUMENT", "layout.cellWidthPx must be a positive finite number");
-  }
-  if (spec.layout?.cellHeightPx !== undefined && (!Number.isFinite(spec.layout.cellHeightPx) || spec.layout.cellHeightPx <= 0)) {
-    throw new SeqLoomError("INVALID_ARGUMENT", "layout.cellHeightPx must be a positive finite number");
+  if (spec.layout) {
+    for (const k of ["widthMm", "cellWidthPx", "cellHeightPx"] as const) {
+      const v = spec.layout[k];
+      if (v !== undefined && (!Number.isFinite(v) || v <= 0)) {
+        throw new SeqLoomError("INVALID_ARGUMENT", `layout.${k} must be positive`);
+      }
+    }
   }
 }

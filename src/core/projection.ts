@@ -134,27 +134,17 @@ export function buildProjection(
     }
   }
 
-  // Sort rows deterministically
   if (sort !== "original") {
+    const dir = sort.endsWith("desc") ? -1 : 1;
     rowCandidates.sort((a, b) => {
       if (options.pinReferenceRow) {
         if (a === refRow && b !== refRow) return -1;
         if (b === refRow && a !== refRow) return 1;
       }
-      switch (sort) {
-        case "name-asc":
-          return model.rows[a].name.localeCompare(model.rows[b].name) || a - b;
-        case "name-desc":
-          return model.rows[b].name.localeCompare(model.rows[a].name) || a - b;
-        case "identity-desc":
-          return (identityMap![b] - identityMap![a]) || a - b;
-        case "identity-asc":
-          return (identityMap![a] - identityMap![b]) || a - b;
-        case "coverage-desc":
-          return (coverageMap![b] - coverageMap![a]) || a - b;
-        case "coverage-asc":
-          return (coverageMap![a] - coverageMap![b]) || a - b;
-      }
+      const cmp = sort.startsWith("name")
+        ? model.rows[a].name.localeCompare(model.rows[b].name)
+        : (sort.startsWith("identity") ? identityMap! : coverageMap!)[a] - (sort.startsWith("identity") ? identityMap! : coverageMap!)[b];
+      return cmp * dir || a - b;
     });
   } else if (options.pinReferenceRow) {
     const idx = rowCandidates.indexOf(refRow);

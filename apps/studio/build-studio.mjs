@@ -41,8 +41,9 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SeqLoom Studio — Offline Scientific MSA Viewer</title>
 <style>
-  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f8fafc; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #f2f2f7; }
   #seqloom-studio-root { width: 100%; height: 100%; }
+  #seqloom-studio-root > .sl-root { border: none; border-radius: 0; }
 </style>
 </head>
 <body>

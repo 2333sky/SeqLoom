@@ -58,6 +58,7 @@ export class MinimapCanvasRenderer {
     viewport: ViewportGeometry,
     canvasWidth: number,
     canvasHeight: number,
+    accentColor = "#0f766e",
   ): void {
     if (this.#lastBitmap !== bitmap) {
       this.#lastBitmap = bitmap;
@@ -82,16 +83,17 @@ export class MinimapCanvasRenderer {
 
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
     if (this.#bitmapCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.36;
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this.#bitmapCanvas, 0, 0, canvasWidth, canvasHeight);
+      ctx.restore();
     }
 
     const rect = computeMinimapViewportRect(viewport, canvasWidth, canvasHeight);
-    ctx.fillStyle = "rgba(37, 99, 235, 0.14)";
-    ctx.fillRect(rect.x, rect.y, rect.width, rect.height);
-    ctx.strokeStyle = "#2563eb";
+    ctx.strokeStyle = accentColor;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(1, rect.width - 1), Math.max(1, rect.height - 1));
+    ctx.strokeRect(rect.x + 0.75, rect.y + 0.75, Math.max(4, rect.width - 1.5), Math.max(4, rect.height - 1.5));
   }
 
   dispose(): void {

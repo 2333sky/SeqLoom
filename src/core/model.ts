@@ -162,15 +162,9 @@ export class AlignmentModel {
   readonly #seqIdentityCache = new Map<number, SequenceIdentity>();
 
   constructor(data: TransferableAlignmentData, coordCacheCapacity = DEFAULT_COORD_LRU_CAPACITY) {
-    if (data.rowCount <= 0 || data.width <= 0) {
-      throw new SeqLoomError("PARSE_ERROR", "Alignment must contain at least one row and one match column");
-    }
-    if (data.rows.length !== data.rowCount) {
-      throw new SeqLoomError("INVALID_ARGUMENT", "Row metadata length does not match rowCount");
-    }
-    if (data.insertions.rowPtr.length !== data.rowCount + 1) {
-      throw new SeqLoomError("INVALID_ARGUMENT", "InsertionStore rowPtr length mismatch");
-    }
+    if (data.rowCount <= 0 || data.width <= 0) throw new SeqLoomError("PARSE_ERROR", "Empty alignment");
+    if (data.rows.length !== data.rowCount) throw new SeqLoomError("INVALID_ARGUMENT", "Row metadata length mismatch");
+    if (data.insertions.rowPtr.length !== data.rowCount + 1) throw new SeqLoomError("INVALID_ARGUMENT", "rowPtr length mismatch");
 
     this.slabShift = data.slabShift ?? SLAB_SHIFT;
     this.slabRows = 1 << this.slabShift;
@@ -534,19 +528,7 @@ export class AlignmentModel {
 }
 
 function decodeAscii(bytes: Uint8Array, start: number, end: number): string {
-  const len = end - start;
-  if (len <= 0) return "";
-  if (len <= 8192) {
-    let out = "";
-    for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
-    return out;
-  }
-  const chunks: string[] = [];
-  for (let i = start; i < end; i += 8192) {
-    const limit = Math.min(i + 8192, end);
-    let part = "";
-    for (let j = i; j < limit; j++) part += String.fromCharCode(bytes[j]);
-    chunks.push(part);
-  }
-  return chunks.join("");
+  let out = "";
+  for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
+  return out;
 }

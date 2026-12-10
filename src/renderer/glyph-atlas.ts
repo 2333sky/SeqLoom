@@ -14,8 +14,8 @@ export interface CanvasLike {
   getContext(type: "2d"): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
 }
 
-const DARK_TEXT = "#0f172a";
-const LIGHT_TEXT = "#ffffff";
+const DARK_TEXT = "#171717";
+const LIGHT_TEXT = "#f5f5f5";
 
 /**
  * Monochrome alpha-masked Glyph Atlas (v0.3 spec §5.2).

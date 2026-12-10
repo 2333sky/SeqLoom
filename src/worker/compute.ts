@@ -177,26 +177,17 @@ export function computeMinimapBitmap(
   return { width: w, height: h, rgba };
 }
 
-/**
- * Synchronous compact reference identity & coverage calculation (for Worker execution).
- * Unavailable values are encoded as NaN.
- */
-export function computeReferenceStatsSync(
+function computeRowRefStats(
   model: AlignmentModel,
-  referenceRow: number,
-): CompactReferenceStats {
-  const rowCount = model.rowCount;
+  refCodes: Uint8Array,
+  refNonGap: number,
+  start: number,
+  end: number,
+  identity: Float32Array,
+  coverage: Float32Array,
+): void {
   const width = model.width;
-  const identity = new Float32Array(rowCount);
-  const coverage = new Float32Array(rowCount);
-
-  const refCodes = model.copyRowCodes(referenceRow);
-  let refNonGap = 0;
-  for (let c = 0; c < width; c++) {
-    if (isResidueCode(refCodes[c])) refNonGap++;
-  }
-
-  for (let r = 0; r < rowCount; r++) {
+  for (let r = start; r < end; r++) {
     let sharedValid = 0;
     let identical = 0;
     let covered = 0;
@@ -207,14 +198,35 @@ export function computeReferenceStatsSync(
         sharedValid++;
         if (rc === tc) identical++;
       }
-      if (isResidueCode(rc) && isResidueCode(tc)) {
-        covered++;
-      }
+      if (isResidueCode(rc) && isResidueCode(tc)) covered++;
     }
     identity[r] = sharedValid > 0 ? identical / sharedValid : Number.NaN;
     coverage[r] = refNonGap > 0 ? covered / refNonGap : Number.NaN;
   }
+}
 
+function initRefStats(model: AlignmentModel, referenceRow: number) {
+  const refCodes = model.copyRowCodes(referenceRow);
+  let refNonGap = 0;
+  for (let c = 0; c < refCodes.length; c++) if (isResidueCode(refCodes[c])) refNonGap++;
+  return {
+    refCodes,
+    refNonGap,
+    identity: new Float32Array(model.rowCount),
+    coverage: new Float32Array(model.rowCount),
+  };
+}
+
+/**
+ * Synchronous compact reference identity & coverage calculation (for Worker execution).
+ * Unavailable values are encoded as NaN.
+ */
+export function computeReferenceStatsSync(
+  model: AlignmentModel,
+  referenceRow: number,
+): CompactReferenceStats {
+  const { refCodes, refNonGap, identity, coverage } = initRefStats(model, referenceRow);
+  computeRowRefStats(model, refCodes, refNonGap, 0, model.rowCount, identity, coverage);
   return { referenceRow, identity, coverage };
 }
 
@@ -236,41 +248,14 @@ export async function computeReferenceStatsChunked(
   if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Reference stats cancelled");
 
   const rowCount = model.rowCount;
-  const width = model.width;
-  const identity = new Float32Array(rowCount);
-  const coverage = new Float32Array(rowCount);
-
-  const refCodes = model.copyRowCodes(referenceRow);
-  let refNonGap = 0;
-  for (let c = 0; c < width; c++) {
-    if (isResidueCode(refCodes[c])) refNonGap++;
-  }
+  const { refCodes, refNonGap, identity, coverage } = initRefStats(model, referenceRow);
 
   for (let start = 0; start < rowCount; start += chunkRows) {
     if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Reference stats cancelled");
     const end = Math.min(rowCount, start + chunkRows);
-    for (let r = start; r < end; r++) {
-      let sharedValid = 0;
-      let identical = 0;
-      let covered = 0;
-      for (let c = 0; c < width; c++) {
-        const rc = refCodes[c];
-        const tc = model.codeAtUnchecked(r, c);
-        if (isStandardCode(rc) && isStandardCode(tc)) {
-          sharedValid++;
-          if (rc === tc) identical++;
-        }
-        if (isResidueCode(rc) && isResidueCode(tc)) {
-          covered++;
-        }
-      }
-      identity[r] = sharedValid > 0 ? identical / sharedValid : Number.NaN;
-      coverage[r] = refNonGap > 0 ? covered / refNonGap : Number.NaN;
-    }
+    computeRowRefStats(model, refCodes, refNonGap, start, end, identity, coverage);
     options.onProgress?.(end, rowCount);
-    if (end < rowCount) {
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    }
+    if (end < rowCount) await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
   return { referenceRow, identity, coverage };

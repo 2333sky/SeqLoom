@@ -140,18 +140,13 @@ export class AlignmentWorkerClient {
     input: WorkerParseInput,
     options: LoadAlignmentOptions = {},
   ): Promise<LoadAlignmentResult> {
-    if (this.#disposed) {
-      throw new SeqLoomError("CANCELLED", "AlignmentWorkerClient has been disposed");
-    }
-    if (options.signal?.aborted) {
-      throw new SeqLoomError("CANCELLED", "Load aborted before start");
-    }
+    if (this.#disposed) throw new SeqLoomError("CANCELLED", "Client disposed");
+    if (options.signal?.aborted) throw new SeqLoomError("CANCELLED", "Load aborted");
 
-    this.#cancelActive("Superseded by newer alignment load");
+    this.#cancelActive("Superseded");
     const generation = ++this.#generation;
     const requestId = `req-${++this.#seq}`;
 
-    // In-process fallback when no Worker port is attached
     if (!this.#port) {
       const ctrl = new AbortController();
       this.#inProcessController = ctrl;
@@ -161,27 +156,14 @@ export class AlignmentWorkerClient {
       try {
         const model = await parseAlignmentAsync(input, { ...options, signal: ctrl.signal });
         if (this.#disposed || generation !== this.#generation || ctrl.signal.aborted) {
-          throw new SeqLoomError("CANCELLED", "Load cancelled or superseded");
+          throw new SeqLoomError("CANCELLED", "Load cancelled");
         }
-        const summary = options.computeSummary === false ? null : computeCompactColumnSummary(model);
-        const minimap =
-          options.minimap !== undefined
-            ? computeMinimapBitmap(
-                model,
-                null,
-                options.minimap.width,
-                options.minimap.height,
-                options.minimap.palette ?? "clustal",
-              )
-            : null;
-        const refZeroStats =
-          options.computeRefZeroStats === false ? null : computeReferenceStatsSync(model, 0);
         return {
           generation,
           model,
-          summary,
-          minimap,
-          refZeroStats,
+          summary: options.computeSummary === false ? null : computeCompactColumnSummary(model),
+          minimap: options.minimap ? computeMinimapBitmap(model, null, options.minimap.width, options.minimap.height, options.minimap.palette ?? "clustal") : null,
+          refZeroStats: options.computeRefZeroStats === false ? null : computeReferenceStatsSync(model, 0),
           parseMs: performance.now() - t0,
         };
       } finally {
@@ -190,40 +172,27 @@ export class AlignmentWorkerClient {
       }
     }
 
-    // Worker path
     return new Promise<LoadAlignmentResult>((resolve, reject) => {
-      const job: PendingJob = { requestId, generation, resolve, reject };
-      this.#activeJob = job;
-
       const onAbort = (): void => {
-        if (this.#activeJob === job) {
-          this.#cancelActive("Load aborted by caller");
-        }
+        if (this.#activeJob === job) this.#cancelActive("Load aborted");
       };
       options.signal?.addEventListener("abort", onAbort, { once: true });
-
-      const cleanResolve = (res: LoadAlignmentResult): void => {
-        options.signal?.removeEventListener("abort", onAbort);
-        resolve(res);
-      };
-      const cleanReject = (err: unknown): void => {
-        options.signal?.removeEventListener("abort", onAbort);
-        reject(err);
-      };
-      this.#activeJob = { requestId, generation, resolve: cleanResolve, reject: cleanReject };
-
-      const { signal: _sig, computeSummary, computeRefZeroStats, minimap, ...parseOpts } = options;
-      const req: WorkerParseRequest = {
-        type: "parse",
+      const job: PendingJob = {
         requestId,
         generation,
-        input,
-        options: parseOpts,
-        computeSummary,
-        computeRefZeroStats,
-        minimap,
+        resolve: (res) => {
+          options.signal?.removeEventListener("abort", onAbort);
+          resolve(res);
+        },
+        reject: (err) => {
+          options.signal?.removeEventListener("abort", onAbort);
+          reject(err);
+        },
       };
-      // Note: we do not transfer input Uint8Array here so caller retains ownership of its buffer
+      this.#activeJob = job;
+
+      const { signal: _sig, computeSummary, computeRefZeroStats, minimap, ...parseOpts } = options;
+      const req: WorkerParseRequest = { type: "parse", requestId, generation, input, options: parseOpts, computeSummary, computeRefZeroStats, minimap };
       this.#port!.postMessage(req);
     });
   }

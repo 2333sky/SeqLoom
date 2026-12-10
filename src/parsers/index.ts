@@ -65,40 +65,43 @@ export function detectFormat(text: string): Format {
       if (t.includes(".")) sawDot = true;
     }
     if (sawLower || sawDot) {
-      throw new SeqLoomError(
-        "FORMAT_AMBIGUOUS",
-        "Input contains lowercase letters or dots in FASTA-like records; specify explicit format ('a3m' or 'fasta') to avoid misinterpreting lowercase characters.",
-        { candidates: ["a3m", "fasta"] },
-      );
+      throw new SeqLoomError("FORMAT_AMBIGUOUS", "Ambiguous lowercase/dots; specify 'a3m' or 'fasta'", { candidates: ["a3m", "fasta"] });
     }
     return "fasta";
   }
 
-  throw new SeqLoomError(
-    "PARSE_ERROR",
-    "Unrecognized alignment format; expected A3M, Aligned FASTA, Clustal/MUSCLE, or Stockholm 1.0.",
-  );
+  throw new SeqLoomError("PARSE_ERROR", "Unrecognized alignment format");
 }
 
-function feedTextToA3mFasta(parser: A3mFastaStreamParser, text: string): void {
+function checkAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+}
+
+function checkMaxBytes(byteLength: number, maxBytes: number, prefix: string): void {
+  if (byteLength > maxBytes) {
+    throw new SeqLoomError("LIMIT_EXCEEDED", `${prefix} (${byteLength} bytes) exceeds maxBytes limit ${maxBytes}`, { byteLength, maxBytes });
+  }
+}
+
+function feedDelimited(parser: A3mFastaStreamParser, text: string, flush: boolean): string {
   let start = 0;
-  for (let i = 0; i <= text.length; i++) {
-    const atEnd = i === text.length;
-    const ch = atEnd ? 0 : text.charCodeAt(i);
-    if (atEnd || ch === 10 /* '\n' */ || ch === 0 /* '\0' */) {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    if (ch === 10 || ch === 0) {
       let end = i;
-      if (end > start && text.charCodeAt(end - 1) === 13 /* '\r' */) {
-        end--;
-      }
-      if (end > start) {
-        parser.feedLine(text.slice(start, end));
-      }
-      if (!atEnd && ch === 0) {
-        parser.onNullSeparator();
-      }
+      if (end > start && text.charCodeAt(end - 1) === 13) end--;
+      if (end > start) parser.feedLine(text.slice(start, end));
+      if (ch === 0) parser.onNullSeparator();
       start = i + 1;
     }
   }
+  const rest = text.slice(start);
+  if (flush && rest.length > 0) {
+    const clean = rest.endsWith("\r") ? rest.slice(0, -1) : rest;
+    if (clean.length > 0) parser.feedLine(clean);
+    return "";
+  }
+  return rest;
 }
 
 /**
@@ -114,68 +117,36 @@ export function parseAlignment(
   const blockIndex = options.blockIndex ?? 0;
 
   let text: string;
-  let byteLength: number;
   let rawBytes: Uint8Array;
   if (typeof input === "string") {
     rawBytes = new TextEncoder().encode(input);
-    byteLength = rawBytes.byteLength;
-    if (byteLength > limits.maxBytes) {
-      throw new SeqLoomError(
-        "LIMIT_EXCEEDED",
-        `Input size (${byteLength} bytes) exceeds maxBytes limit ${limits.maxBytes}`,
-        { byteLength, maxBytes: limits.maxBytes },
-      );
-    }
     text = input;
   } else {
     if (isGzipBytes(input)) {
-      throw new SeqLoomError(
-        "INVALID_ARGUMENT",
-        "Gzip-compressed input cannot be parsed synchronously; use parseAlignmentAsync() or parseAlignmentStream().",
-      );
+      throw new SeqLoomError("INVALID_ARGUMENT", "Gzip requires parseAlignmentAsync/Stream");
     }
     rawBytes = input;
-    byteLength = input.byteLength;
-    if (byteLength > limits.maxBytes) {
-      throw new SeqLoomError(
-        "LIMIT_EXCEEDED",
-        `Input size (${byteLength} bytes) exceeds maxBytes limit ${limits.maxBytes}`,
-        { byteLength, maxBytes: limits.maxBytes },
-      );
-    }
     text = new TextDecoder("utf-8", { fatal: false }).decode(input);
   }
+  const byteLength = rawBytes.byteLength;
+  checkMaxBytes(byteLength, limits.maxBytes, "Input size");
 
   const sha256 = options.sha256 ?? (options.computeSha256 ? sha256Bytes(rawBytes) : undefined);
+  const format: Format = options.format && options.format !== "auto" ? options.format : detectFormat(text);
 
-  const format: Format =
-    options.format && options.format !== "auto" ? options.format : detectFormat(text);
+  if (format === "clustal") return parseClustal(text, { limits, duplicateNames, sha256 }, byteLength);
+  if (format === "stockholm") return parseStockholm(text, { limits, duplicateNames, sha256 }, byteLength);
 
-  if (format === "clustal") {
-    return parseClustal(text, { limits, duplicateNames, sha256 }, byteLength);
-  }
-  if (format === "stockholm") {
-    return parseStockholm(text, { limits, duplicateNames, sha256 }, byteLength);
-  }
-
-  const parser = new A3mFastaStreamParser({
-    format,
-    limits,
-    duplicateNames,
-    blockIndex,
-    sha256,
-  });
+  const parser = new A3mFastaStreamParser({ format, limits, duplicateNames, blockIndex, sha256 });
   parser.addByteCount(byteLength);
-  feedTextToA3mFasta(parser, text);
+  feedDelimited(parser, text, true);
   return parser.finish();
 }
 
-async function toAsyncIterable(
+function toAsyncIterable(
   stream: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>,
-): Promise<AsyncIterable<Uint8Array>> {
-  if (Symbol.asyncIterator in stream) {
-    return stream;
-  }
+): AsyncIterable<Uint8Array> {
+  if (Symbol.asyncIterator in stream) return stream;
   const reader = (stream as ReadableStream<Uint8Array>).getReader();
   return {
     [Symbol.asyncIterator]() {
@@ -213,11 +184,10 @@ async function* maybeGunzipStream(
   const prefixChunks: Uint8Array[] = [];
   let prefixLen = 0;
 
-  // Buffer across chunks until at least 2 bytes are inspected or EOF
   while (prefixLen < 2) {
     if (signal?.aborted) {
       await iter.return?.();
-      throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+      checkAborted(signal);
     }
     const next = await iter.next();
     if (next.done) break;
@@ -228,7 +198,6 @@ async function* maybeGunzipStream(
 
   if (prefixLen === 0) return;
 
-  // Inspect first 2 bytes across prefixChunks
   const magic = new Uint8Array(Math.min(2, prefixLen));
   let mOff = 0;
   for (const c of prefixChunks) {
@@ -242,7 +211,7 @@ async function* maybeGunzipStream(
     for (const c of prefixChunks) yield c;
     try {
       while (true) {
-        if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+        checkAborted(signal);
         const next = await iter.next();
         if (next.done) break;
         yield next.value;
@@ -266,26 +235,22 @@ async function* maybeGunzipStream(
         return;
       }
       const next = await iter.next();
-      if (next.done) {
-        controller.close();
-      } else {
-        controller.enqueue(next.value);
-      }
+      if (next.done) controller.close();
+      else controller.enqueue(next.value);
     },
     async cancel() {
       await iter.return?.();
     },
   });
 
-  const gunzipped = rawReadable.pipeThrough(
-    new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>,
-  );
-  const reader = gunzipped.getReader();
+  const reader = rawReadable
+    .pipeThrough(new DecompressionStream("gzip") as unknown as TransformStream<Uint8Array, Uint8Array>)
+    .getReader();
   try {
     while (true) {
       if (signal?.aborted) {
         await reader.cancel();
-        throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+        checkAborted(signal);
       }
       const { done, value } = await reader.read();
       if (done) break;
@@ -293,10 +258,7 @@ async function* maybeGunzipStream(
     }
   } catch (err) {
     if (err instanceof SeqLoomError) throw err;
-    throw new SeqLoomError(
-      "PARSE_ERROR",
-      `Failed to decompress gzip stream: ${err instanceof Error ? err.message : String(err)}`,
-    );
+    throw new SeqLoomError("PARSE_ERROR", `Failed to decompress gzip stream: ${err instanceof Error ? err.message : String(err)}`);
   } finally {
     reader.releaseLock();
   }
@@ -316,85 +278,43 @@ export async function parseAlignmentStream(
   const duplicateNames: DuplicateNamePolicy = options.duplicateNames ?? "allow";
   const blockIndex = options.blockIndex ?? 0;
   const signal = options.signal;
+  checkAborted(signal);
 
-  if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
-
-  const asyncIter = await toAsyncIterable(input);
   const rawHasher = options.computeSha256 && !options.sha256 ? new Sha256() : null;
   let rawTotalBytes = 0;
 
   async function* tapRaw(src: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
     for await (const chunk of src) {
-      if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+      checkAborted(signal);
       rawTotalBytes += chunk.byteLength;
-      if (rawTotalBytes > limits.maxBytes) {
-        throw new SeqLoomError(
-          "LIMIT_EXCEEDED",
-          `Raw input size (${rawTotalBytes} bytes) exceeds maxBytes limit ${limits.maxBytes}`,
-          { byteLength: rawTotalBytes, maxBytes: limits.maxBytes },
-        );
-      }
-      if (rawHasher) rawHasher.update(chunk);
+      checkMaxBytes(rawTotalBytes, limits.maxBytes, "Raw input size");
+      rawHasher?.update(chunk);
       yield chunk;
     }
   }
 
-  const decompressed = maybeGunzipStream(tapRaw(asyncIter), signal);
+  const decompressed = maybeGunzipStream(tapRaw(toAsyncIterable(input)), signal);
 
-  // True single-pass line streaming for explicit A3M or FASTA (now works with computeSha256: true too!)
   if (options.format === "a3m" || options.format === "fasta") {
-    const parser = new A3mFastaStreamParser({
-      format: options.format,
-      limits,
-      duplicateNames,
-      blockIndex,
-      sha256: options.sha256,
-    });
+    const parser = new A3mFastaStreamParser({ format: options.format, limits, duplicateNames, blockIndex, sha256: options.sha256 });
     const decoder = new TextDecoder("utf-8", { fatal: false });
     let pending = "";
-
     for await (const chunk of decompressed) {
-      if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+      checkAborted(signal);
       parser.addByteCount(chunk.byteLength);
-      const piece = decoder.decode(chunk, { stream: true });
-      const combined = pending + piece;
-      let start = 0;
-      for (let i = 0; i < combined.length; i++) {
-        const ch = combined.charCodeAt(i);
-        if (ch === 10 /* '\n' */ || ch === 0 /* '\0' */) {
-          let end = i;
-          if (end > start && combined.charCodeAt(end - 1) === 13 /* '\r' */) end--;
-          if (end > start) parser.feedLine(combined.slice(start, end));
-          if (ch === 0) parser.onNullSeparator();
-          start = i + 1;
-        }
-      }
-      pending = combined.slice(start);
+      pending = feedDelimited(parser, pending + decoder.decode(chunk, { stream: true }), false);
     }
-    const tail = pending + decoder.decode();
-    if (tail.length > 0) {
-      const cleanTail = tail.endsWith("\r") ? tail.slice(0, -1) : tail;
-      if (cleanTail.length > 0) parser.feedLine(cleanTail);
-    }
-    if (rawHasher) {
-      parser.setSha256(rawHasher.digestHex());
-    }
+    feedDelimited(parser, pending + decoder.decode(), true);
+    if (rawHasher) parser.setSha256(rawHasher.digestHex());
     return parser.finish();
   }
 
-  // Bounded-memory path for auto-detect, Clustal, and Stockholm
   const chunks: Uint8Array[] = [];
   let totalDecompressed = 0;
   for await (const chunk of decompressed) {
-    if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+    checkAborted(signal);
     totalDecompressed += chunk.byteLength;
-    if (totalDecompressed > limits.maxBytes) {
-      throw new SeqLoomError(
-        "LIMIT_EXCEEDED",
-        `Decompressed input size (${totalDecompressed} bytes) exceeds maxBytes limit ${limits.maxBytes}`,
-        { byteLength: totalDecompressed, maxBytes: limits.maxBytes },
-      );
-    }
+    checkMaxBytes(totalDecompressed, limits.maxBytes, "Decompressed input size");
     chunks.push(chunk);
   }
 
@@ -413,25 +333,12 @@ export async function parseAlignmentAsync(
   input: string | Uint8Array | Blob | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
   options: ParseOptions = {},
 ): Promise<AlignmentModel> {
-  if (typeof input === "string") {
-    const bytes = new TextEncoder().encode(input);
-    return parseAlignmentStream(
-      (async function* () {
-        yield bytes;
-      })(),
-      options,
-    );
+  if (typeof input === "string" || input instanceof Uint8Array) {
+    const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+    return parseAlignmentStream((async function* () { yield bytes; })(), options);
   }
-  if (input instanceof Uint8Array) {
-    return parseAlignmentStream(
-      (async function* () {
-        yield input;
-      })(),
-      options,
-    );
-  }
-  if (input instanceof Blob) {
-    return parseAlignmentStream(input.stream() as unknown as ReadableStream<Uint8Array>, options);
-  }
-  return parseAlignmentStream(input, options);
+  return parseAlignmentStream(
+    input instanceof Blob ? (input.stream() as unknown as ReadableStream<Uint8Array>) : input,
+    options,
+  );
 }

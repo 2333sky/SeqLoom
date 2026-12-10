@@ -20,15 +20,14 @@ import { renderFigureSvg, type SvgExportResult } from "../export/svg.ts";
 import type { ParseOptions } from "../parsers/limits.ts";
 import type { SelectionTarget } from "../renderer/overlay-canvas.ts";
 import { ViewportGeometry } from "../renderer/viewport.ts";
-import {
-  AlignmentWorkerClient,
-  computeCompactColumnSummary,
-  computeMinimapBitmap,
-  type CompactColumnSummary,
-  type CompactReferenceStats,
-  type MinimapBitmap,
-  type WorkerPortLike,
-} from "../worker/index.ts";
+import { AlignmentWorkerClient } from "../worker/client.ts";
+import { computeCompactColumnSummary, computeMinimapBitmap } from "../worker/compute.ts";
+import type {
+  CompactColumnSummary,
+  CompactReferenceStats,
+  MinimapBitmap,
+  WorkerPortLike,
+} from "../worker/protocol.ts";
 import {
   resolvePresentationForWidth,
   type PresentationMode,
@@ -230,8 +229,26 @@ export class ViewerController {
   }
 
   #emit(event: ViewerEvent): void {
-    for (const fn of this.#listeners) {
-      fn(event);
+    for (const fn of this.#listeners) fn(event);
+  }
+
+  #emitView(reason: string): void {
+    this.#emit({ type: "view.changed", reason });
+  }
+
+  #emitSelection(origin: "user" | "api"): void {
+    this.#emit({
+      type: "selection.changed",
+      origin,
+      selection: this.#selection,
+      sourceFormat: this.#model?.source.format ?? null,
+      sourceSha256: this.#model?.source.sha256,
+    });
+  }
+
+  #refreshMinimap(): void {
+    if (this.#model) {
+      this.#minimap = computeMinimapBitmap(this.#model, this.#projection, 220, 100, this.#palette);
     }
   }
 
@@ -241,30 +258,26 @@ export class ViewerController {
       this.viewport.setDimensions(0, 0, []);
       return;
     }
+    const f = this.#filter;
     const hasFilter =
       this.#sort !== "original" ||
-      this.#filter.nameQuery !== undefined ||
-      this.#filter.minIdentity !== undefined ||
-      this.#filter.minCoverage !== undefined ||
-      this.#filter.maxGapFraction !== undefined ||
-      this.#filter.columnRanges !== undefined ||
-      this.#filter.pinReferenceRow === true;
+      f.nameQuery !== undefined ||
+      f.minIdentity !== undefined ||
+      f.minCoverage !== undefined ||
+      f.maxGapFraction !== undefined ||
+      f.columnRanges !== undefined ||
+      f.pinReferenceRow === true;
 
     this.#projection = hasFilter
       ? buildProjection(this.#model, {
+          ...f,
           referenceRow: this.#referenceRow,
-          pinReferenceRow: this.#filter.pinReferenceRow,
-          nameQuery: this.#filter.nameQuery,
-          minIdentity: this.#filter.minIdentity,
-          minCoverage: this.#filter.minCoverage,
-          maxGapFraction: this.#filter.maxGapFraction,
-          columnRanges: this.#filter.columnRanges,
           sort: this.#sort,
         })
       : createIdentityProjection(this.#model);
 
     this.viewport.syncProjection(this.#projection);
-    this.#minimap = computeMinimapBitmap(this.#model, this.#projection, 220, 100, this.#palette);
+    this.#refreshMinimap();
   }
 
   async load(
@@ -336,7 +349,7 @@ export class ViewerController {
         width: model.width,
         format: model.source.format,
       });
-      this.#emit({ type: "view.changed", reason: "model.ready" });
+      this.#emitView("model.ready");
       return model;
     } catch (err) {
       this.#loading = false;
@@ -356,12 +369,7 @@ export class ViewerController {
     const prevResolved = this.resolvedPresentation;
     this.#containerWidth = Math.max(1, containerWidth);
     this.viewport.resize(viewportWidth, viewportHeight, dpr);
-    const nextResolved = this.resolvedPresentation;
-    if (prevResolved !== nextResolved) {
-      this.#emit({ type: "view.changed", reason: "presentation.breakpoint" });
-    } else {
-      this.#emit({ type: "view.changed", reason: "resize" });
-    }
+    this.#emitView(prevResolved !== this.resolvedPresentation ? "presentation.breakpoint" : "resize");
   }
 
   setHoveredCell(cell: { visibleRow: number; visibleCol: number } | null): void {
@@ -380,20 +388,13 @@ export class ViewerController {
     if (target?.kind === "cell") {
       this.#focusedCell = { origRow: target.origRow, column: target.column };
     }
-    this.#emit({
-      type: "selection.changed",
-      origin: "user",
-      selection: this.#selection,
-      sourceFormat: this.#model?.source.format ?? null,
-      sourceSha256: this.#model?.source.sha256,
-    });
+    this.#emitSelection("user");
   }
 
   /** Keyboard navigation across visible cells (Arrow keys, Home/End, PageUp/PageDown). */
   moveFocus(deltaRow: number, deltaCol: number, select = true): void {
     if (!this.#model || !this.#projection) return;
-    const rows = this.#projection.visibleRows;
-    const cols = this.#projection.visibleCols;
+    const { visibleRows: rows, visibleCols: cols, colToVisible } = this.#projection;
     if (rows.length === 0 || cols.length === 0) return;
 
     let vr = 0;
@@ -401,7 +402,7 @@ export class ViewerController {
     if (this.#focusedCell) {
       const foundRow = rows.indexOf(this.#focusedCell.origRow);
       if (foundRow >= 0) vr = foundRow;
-      const foundCol = this.#projection.colToVisible[this.#focusedCell.column];
+      const foundCol = colToVisible[this.#focusedCell.column];
       if (foundCol !== undefined && foundCol >= 0) vc = foundCol;
     }
 
@@ -411,25 +412,29 @@ export class ViewerController {
     const column = cols[nextVc];
     this.#focusedCell = { origRow, column };
 
-    // Keep focused cell within viewport
-    const cx = this.viewport.colToVirtualX(nextVc);
-    const cy = nextVr * this.viewport.cellHeight;
-    let sx = this.viewport.scrollX;
-    let sy = this.viewport.scrollY;
+    const vp = this.viewport;
+    const cx = vp.colToVirtualX(nextVc);
+    const cy = nextVr * vp.cellHeight;
+    let sx = vp.scrollX;
+    let sy = vp.scrollY;
     if (cx < sx) sx = cx;
-    else if (cx + this.viewport.cellWidth > sx + this.viewport.viewportWidth) {
-      sx = cx + this.viewport.cellWidth - this.viewport.viewportWidth;
-    }
+    else if (cx + vp.cellWidth > sx + vp.viewportWidth) sx = cx + vp.cellWidth - vp.viewportWidth;
     if (cy < sy) sy = cy;
-    else if (cy + this.viewport.cellHeight > sy + this.viewport.viewportHeight) {
-      sy = cy + this.viewport.cellHeight - this.viewport.viewportHeight;
-    }
-    this.viewport.setScroll(sx, sy);
+    else if (cy + vp.cellHeight > sy + vp.viewportHeight) sy = cy + vp.cellHeight - vp.viewportHeight;
+    vp.setScroll(sx, sy);
 
-    if (select) {
-      this.selectFromUser({ kind: "cell", origRow, column });
-    }
-    this.#emit({ type: "view.changed", reason: "focus" });
+    if (select) this.selectFromUser({ kind: "cell", origRow, column });
+    this.#emitView("focus");
+  }
+
+  #setZoomValues(cellWidth: number, cellHeight?: number): void {
+    this.viewport.cellWidth = Math.max(0.5, Math.min(40, cellWidth));
+    if (cellHeight !== undefined) this.viewport.cellHeight = Math.max(1, Math.min(40, cellHeight));
+  }
+
+  #emitTracks(reason: string): void {
+    this.#emit({ type: "tracks.changed", trackIds: this.#externalTracks.map((t) => t.id) });
+    this.#emitView(reason);
   }
 
   /**
@@ -451,149 +456,94 @@ export class ViewerController {
         }
         this.#referenceRow = resolved.value;
         this.#rebuildProjection();
-        this.#emit({ type: "view.changed", reason: "reference" });
-        return;
+        return this.#emitView("reference");
       }
 
-      case "setPalette": {
+      case "setPalette":
         this.#palette = action.palette;
-        if (this.#model && this.#projection) {
-          this.#minimap = computeMinimapBitmap(this.#model, this.#projection, 220, 100, this.#palette);
-        }
-        this.#emit({ type: "view.changed", reason: "palette" });
-        return;
-      }
+        if (this.#projection) this.#refreshMinimap();
+        return this.#emitView("palette");
 
-      case "setPresentation": {
+      case "setPresentation":
         this.#presentation = action.presentation;
-        this.#emit({ type: "view.changed", reason: "presentation" });
-        return;
-      }
+        return this.#emitView("presentation");
 
-      case "setTheme": {
+      case "setTheme":
         this.#theme = action.theme;
-        this.#emit({ type: "view.changed", reason: "theme" });
-        return;
-      }
+        return this.#emitView("theme");
 
-      case "setLogoMode": {
+      case "setLogoMode":
         this.#logoMode = action.logoMode;
-        this.#emit({ type: "view.changed", reason: "logoMode" });
-        return;
-      }
+        return this.#emitView("logoMode");
 
-      case "setSort": {
+      case "setSort":
         this.#sort = action.sort;
         this.#rebuildProjection();
-        this.#emit({ type: "view.changed", reason: "sort" });
-        return;
-      }
+        return this.#emitView("sort");
 
-      case "setFilter": {
+      case "setFilter":
         this.#filter = { ...action.filter };
         this.#rebuildProjection();
-        this.#emit({ type: "view.changed", reason: "filter" });
-        return;
-      }
+        return this.#emitView("filter");
 
-      case "setZoom": {
-        this.viewport.cellWidth = Math.max(0.5, Math.min(40, action.cellWidth));
-        if (action.cellHeight !== undefined) {
-          this.viewport.cellHeight = Math.max(1, Math.min(40, action.cellHeight));
-        }
+      case "setZoom":
+        this.#setZoomValues(action.cellWidth, action.cellHeight);
         this.viewport.clampScroll();
-        this.#emit({ type: "view.changed", reason: "zoom" });
-        return;
-      }
+        return this.#emitView("zoom");
 
-      case "setScroll": {
+      case "setScroll":
         this.viewport.setScroll(action.x, action.y);
-        this.#emit({ type: "view.changed", reason: "scroll" });
-        return;
-      }
+        return this.#emitView("scroll");
 
       case "selection.set": {
         this.#selection = action.target;
         if (action.focus && action.target && this.#projection) {
-          if (action.target.kind === "column") {
+          const vp = this.viewport;
+          if (action.target.kind === "column" || action.target.kind === "cell") {
             const vc = this.#projection.colToVisible[action.target.column];
-            if (vc !== undefined && vc >= 0) {
-              const targetX = Math.max(0, this.viewport.colToVirtualX(vc) - this.viewport.viewportWidth / 2);
-              this.viewport.setScroll(targetX, this.viewport.scrollY);
-            }
-          } else if (action.target.kind === "cell") {
-            this.#focusedCell = { origRow: action.target.origRow, column: action.target.column };
-            const vc = this.#projection.colToVisible[action.target.column];
-            const vr = this.#projection.visibleRows.indexOf(action.target.origRow);
-            if (vc !== undefined && vc >= 0 && vr >= 0) {
-              this.viewport.setScroll(
-                Math.max(0, this.viewport.colToVirtualX(vc) - this.viewport.viewportWidth / 2),
-                Math.max(0, vr * this.viewport.cellHeight - this.viewport.viewportHeight / 2),
-              );
+            if (action.target.kind === "column") {
+              if (vc !== undefined && vc >= 0) vp.setScroll(Math.max(0, vp.colToVirtualX(vc) - vp.viewportWidth / 2), vp.scrollY);
+            } else {
+              this.#focusedCell = { origRow: action.target.origRow, column: action.target.column };
+              const vr = this.#projection.visibleRows.indexOf(action.target.origRow);
+              if (vc !== undefined && vc >= 0 && vr >= 0) {
+                vp.setScroll(
+                  Math.max(0, vp.colToVirtualX(vc) - vp.viewportWidth / 2),
+                  Math.max(0, vr * vp.cellHeight - vp.viewportHeight / 2),
+                );
+              }
             }
           }
         }
-        // Programmatic selection defaults to emit: false!
-        if (action.emit === true) {
-          this.#emit({
-            type: "selection.changed",
-            origin: "api",
-            selection: this.#selection,
-            sourceFormat: this.#model?.source.format ?? null,
-            sourceSha256: this.#model?.source.sha256,
-          });
-        }
-        this.#emit({ type: "view.changed", reason: "selection" });
-        return;
+        if (action.emit === true) this.#emitSelection("api");
+        return this.#emitView("selection");
       }
 
-      case "selection.clear": {
+      case "selection.clear":
         this.#selection = null;
-        if (action.emit === true) {
-          this.#emit({
-            type: "selection.changed",
-            origin: "api",
-            selection: null,
-            sourceFormat: this.#model?.source.format ?? null,
-            sourceSha256: this.#model?.source.sha256,
-          });
-        }
-        this.#emit({ type: "view.changed", reason: "selection.clear" });
-        return;
-      }
+        if (action.emit === true) this.#emitSelection("api");
+        return this.#emitView("selection.clear");
 
       case "track.add": {
-        if (!this.#model) {
-          throw new SeqLoomError("INVALID_ARGUMENT", "Cannot add track before an alignment is loaded");
-        }
+        if (!this.#model) throw new SeqLoomError("INVALID_ARGUMENT", "Cannot add track before an alignment is loaded");
         const check = validateTrack(this.#model, action.track);
         if (!check.valid) {
-          throw new SeqLoomError(check.errors[0].code, check.errors[0].message, {
-            trackId: action.track.id,
-            errors: check.errors,
-          });
+          throw new SeqLoomError(check.errors[0].code, check.errors[0].message, { trackId: action.track.id, errors: check.errors });
         }
         const idx = this.#externalTracks.findIndex((t) => t.id === action.track.id);
         if (idx >= 0) this.#externalTracks[idx] = action.track;
         else this.#externalTracks.push(action.track);
-        this.#emit({ type: "tracks.changed", trackIds: this.#externalTracks.map((t) => t.id) });
-        this.#emit({ type: "view.changed", reason: "track.add" });
-        return;
+        return this.#emitTracks("track.add");
       }
 
-      case "track.remove": {
+      case "track.remove":
         this.#externalTracks = this.#externalTracks.filter((t) => t.id !== action.trackId);
-        this.#emit({ type: "tracks.changed", trackIds: this.#externalTracks.map((t) => t.id) });
-        this.#emit({ type: "view.changed", reason: "track.remove" });
-        return;
-      }
+        return this.#emitTracks("track.remove");
 
-      case "track.setBuiltIn": {
+      case "track.setBuiltIn":
         if (action.visible) this.#builtInTracks.add(action.id);
         else this.#builtInTracks.delete(action.id);
-        this.#emit({ type: "view.changed", reason: "track.setBuiltIn" });
-        return;
-      }
+        return this.#emitView("track.setBuiltIn");
     }
   }
 
@@ -609,11 +559,9 @@ export class ViewerController {
 
     if (sel.kind === "cell") {
       origRow = sel.origRow;
-      column = sel.column;
-      insertionBoundary = sel.column;
+      column = insertionBoundary = sel.column;
     } else if (sel.kind === "column") {
-      column = sel.column;
-      insertionBoundary = sel.column;
+      column = insertionBoundary = sel.column;
     } else if (sel.kind === "row") {
       origRow = sel.origRow;
     } else if (sel.kind === "insertion-boundary") {
@@ -632,8 +580,7 @@ export class ViewerController {
     }
 
     const colStats = column !== null ? columnStatistics(model, column, { logoMode: this.#logoMode }) : null;
-    const insStats =
-      insertionBoundary !== null ? insertionStatistics(model, insertionBoundary) : null;
+    const insStats = insertionBoundary !== null ? insertionStatistics(model, insertionBoundary) : null;
 
     const insertionEntries: { rowId: string; rowName: string; sequence: string }[] = [];
     let totalInsertionEntries = 0;
@@ -642,11 +589,7 @@ export class ViewerController {
         const seq = model.getInsertionAt(r, insertionBoundary);
         if (seq === null) continue;
         if (totalInsertionEntries >= insertionOffset && insertionEntries.length < insertionLimit) {
-          insertionEntries.push({
-            rowId: model.rows[r].id,
-            rowName: model.rows[r].name,
-            sequence: seq,
-          });
+          insertionEntries.push({ rowId: model.rows[r].id, rowName: model.rows[r].name, sequence: seq });
         }
         totalInsertionEntries++;
       }
@@ -670,17 +613,18 @@ export class ViewerController {
 
   /** Exports pure JSON ViewState@1 (contains no tokens, paths, or DOM references). */
   exportState(): ViewStateV1 {
+    const m = this.#model;
     return {
       schemaVersion: 1,
-      source: this.#model
+      source: m
         ? {
-            format: this.#model.source.format,
-            sha256: this.#model.source.sha256,
-            parsedIdentityVersion: this.#model.source.parsedIdentityVersion,
-            parsedSha256: this.#model.source.parsedSha256,
-            blockIndex: this.#model.source.blockIndex,
-            rowCount: this.#model.rowCount,
-            width: this.#model.width,
+            format: m.source.format,
+            sha256: m.source.sha256,
+            parsedIdentityVersion: m.source.parsedIdentityVersion,
+            parsedSha256: m.source.parsedSha256,
+            blockIndex: m.source.blockIndex,
+            rowCount: m.rowCount,
+            width: m.width,
           }
         : null,
       referenceRowId: this.referenceRowId,
@@ -702,31 +646,21 @@ export class ViewerController {
 
   /**
    * Restores a ViewState@1 snapshot against the currently loaded model, returning
-   * precise applied / skipped / invalid diagnostics (v0.3 P0-1 & P0-2):
-   * - Visual preferences always apply safely.
-   * - Scientific selection, referenceRowId, and record-bound tracks REQUIRE verified
-   *   `seqloom-record@2` identity (`parsedIdentityVersion === 2` + `parsedSha256`, or complete raw
-   *   contract `sha256 + format + blockIndex` with zero metadata conflict).
-   * - Old/missing digest versions report `identity-version-mismatch`; conflicting metadata reports
-   *   `identity-conflict`; missing digests report `identity-unverified`.
-   * - Across different alignments, ONLY `sequence-bound` `residue`-coordinate tracks passing
-   *   `validateTrack()` are eligible for reuse.
+   * precise applied / skipped / invalid diagnostics (v0.3 P0-1 & P0-2).
    */
   restoreState(snapshot: ViewStateV1): StateRestoreReport {
     const applied: string[] = [];
     const skipped: { field: string; reason: string }[] = [];
     const invalid: { field: string; code: "INVALID_ARGUMENT" | "IDENTITY_MISMATCH"; message: string }[] = [];
+    const skip = (field: string, reason: string) => skipped.push({ field, reason });
+    const bad = (field: string, code: "INVALID_ARGUMENT" | "IDENTITY_MISMATCH", message: string) =>
+      invalid.push({ field, code, message });
 
     if (!snapshot || snapshot.schemaVersion !== 1) {
-      invalid.push({
-        field: "schemaVersion",
-        code: "INVALID_ARGUMENT",
-        message: `Unsupported ViewState schemaVersion: ${String((snapshot as { schemaVersion?: unknown })?.schemaVersion)}`,
-      });
+      bad("schemaVersion", "INVALID_ARGUMENT", `Unsupported ViewState schemaVersion: ${String((snapshot as { schemaVersion?: unknown })?.schemaVersion)}`);
       return { applied, skipped, invalid };
     }
 
-    // Visual preferences always apply safely
     this.#palette = snapshot.palette;
     this.#presentation = snapshot.presentation;
     this.#theme = snapshot.theme;
@@ -737,96 +671,61 @@ export class ViewerController {
     applied.push("palette", "presentation", "theme", "logoMode", "sort", "filter", "tracks.builtInVisible");
 
     if (!this.#model) {
-      if (snapshot.selection) skipped.push({ field: "selection", reason: "no-model-loaded" });
-      if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason: "no-model-loaded" });
-      if (snapshot.tracks.external.length > 0) {
-        skipped.push({ field: "tracks.external", reason: "no-model-loaded" });
-      }
+      if (snapshot.selection) skip("selection", "no-model-loaded");
+      if (snapshot.referenceRowId) skip("referenceRowId", "no-model-loaded");
+      if (snapshot.tracks.external.length > 0) skip("tracks.external", "no-model-loaded");
       return { applied, skipped, invalid };
     }
 
     const m = this.#model;
-    let identityStatus:
-      | "verified"
-      | "changed"
-      | "unverified"
-      | "version-mismatch"
-      | "conflict";
+    const src = snapshot.source;
+    const metaMismatch =
+      !!src &&
+      (src.format !== m.source.format ||
+        src.rowCount !== m.rowCount ||
+        src.width !== m.width ||
+        (src.blockIndex !== undefined && src.blockIndex !== m.source.blockIndex));
 
-    if (!snapshot.source) {
-      identityStatus = "unverified";
-    } else if (snapshot.source.parsedSha256) {
-      if (snapshot.source.parsedIdentityVersion !== PARSED_IDENTITY_VERSION) {
-        identityStatus = "version-mismatch";
-      } else if (snapshot.source.parsedSha256.toLowerCase() !== m.source.parsedSha256.toLowerCase()) {
-        identityStatus = "changed";
+    let reason: string | null = null;
+    if (!src) {
+      reason = "identity-unverified";
+    } else if (src.parsedSha256) {
+      if (src.parsedIdentityVersion !== PARSED_IDENTITY_VERSION) reason = "identity-version-mismatch";
+      else if (src.parsedSha256.toLowerCase() !== m.source.parsedSha256.toLowerCase()) reason = "source-identity-changed";
+      else if (metaMismatch) reason = "identity-conflict";
+    } else if (src.sha256 && m.source.sha256) {
+      if (src.blockIndex === undefined) {
+        reason = "identity-unverified";
       } else {
-        // parsedSha256 (seqloom-record@2) matches — verify declared metadata does not contradict it
-        const metaConflict =
-          snapshot.source.format !== m.source.format ||
-          snapshot.source.rowCount !== m.rowCount ||
-          snapshot.source.width !== m.width ||
-          (snapshot.source.blockIndex !== undefined && snapshot.source.blockIndex !== m.source.blockIndex);
-        identityStatus = metaConflict ? "conflict" : "verified";
+        const sameContract =
+          src.sha256.toLowerCase() === m.source.sha256.toLowerCase() &&
+          src.format === m.source.format &&
+          src.blockIndex === m.source.blockIndex;
+        if (!sameContract) reason = "source-identity-changed";
+        else if (src.rowCount !== m.rowCount || src.width !== m.width) reason = "identity-conflict";
       }
-    } else if (snapshot.source.sha256 && m.source.sha256) {
-      if (snapshot.source.blockIndex === undefined) {
-        // Raw sha256 without blockIndex cannot distinguish multi-block files
-        identityStatus = "unverified";
-      } else {
-        const sameRaw = snapshot.source.sha256.toLowerCase() === m.source.sha256.toLowerCase();
-        const sameFormat = snapshot.source.format === m.source.format;
-        const sameBlock = snapshot.source.blockIndex === m.source.blockIndex;
-        const sameDims = snapshot.source.rowCount === m.rowCount && snapshot.source.width === m.width;
-        if (sameRaw && sameFormat && sameBlock && !sameDims) {
-          identityStatus = "conflict";
-        } else {
-          identityStatus = sameRaw && sameFormat && sameBlock ? "verified" : "changed";
-        }
-      }
-    } else if (
-      snapshot.source.format !== m.source.format ||
-      snapshot.source.rowCount !== m.rowCount ||
-      snapshot.source.width !== m.width ||
-      (snapshot.source.blockIndex !== undefined && snapshot.source.blockIndex !== m.source.blockIndex)
-    ) {
-      identityStatus = "changed";
     } else {
-      identityStatus = "unverified";
+      reason = metaMismatch ? "source-identity-changed" : "identity-unverified";
     }
 
-    if (identityStatus !== "verified") {
-      const reasonMap: Record<Exclude<typeof identityStatus, "verified">, string> = {
-        changed: "source-identity-changed",
-        unverified: "identity-unverified",
-        "version-mismatch": "identity-version-mismatch",
-        conflict: "identity-conflict",
-      };
-      const reason = reasonMap[identityStatus];
-      if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason });
-      if (snapshot.selection) skipped.push({ field: "selection", reason });
+    if (reason !== null) {
+      if (snapshot.referenceRowId) skip("referenceRowId", reason);
+      if (snapshot.selection) skip("selection", reason);
       if (snapshot.tracks.external.length > 0) {
-        // Cross-source restore: ONLY sequence-bound residue tracks with verified sequenceSha256 are eligible (P0-2)
-        let appliedAnyTrack = false;
         const kept: TrackSpec[] = [];
         for (const track of snapshot.tracks.external) {
-          const isPortableSeqResidue =
-            track.binding.coordinate === "residue" &&
-            typeof track.binding.sequenceSha256 === "string" &&
-            track.binding.mode !== "model-local" &&
-            track.binding.mode !== "source-bound";
-          if (isPortableSeqResidue) {
-            const check = validateTrack(m, track);
-            if (check.valid) {
-              kept.push(track);
-              appliedAnyTrack = true;
-              continue;
-            }
-          }
-          skipped.push({ field: `tracks.external[${track.id}]`, reason });
+          const b = track.binding;
+          if (
+            b.coordinate === "residue" &&
+            typeof b.sequenceSha256 === "string" &&
+            b.mode !== "model-local" &&
+            b.mode !== "source-bound" &&
+            validateTrack(m, track).valid
+          ) kept.push(track);
+          else skip(`tracks.external[${track.id}]`, reason);
         }
         this.#externalTracks = kept;
-        if (appliedAnyTrack) applied.push("tracks.external");
+        if (kept.length > 0) applied.push("tracks.external");
       }
     } else {
       if (snapshot.referenceRowId) {
@@ -835,34 +734,22 @@ export class ViewerController {
           this.#referenceRow = idx;
           applied.push("referenceRowId");
         } else {
-          invalid.push({
-            field: "referenceRowId",
-            code: "IDENTITY_MISMATCH",
-            message: `Reference row '${snapshot.referenceRowId}' not found`,
-          });
+          bad("referenceRowId", "IDENTITY_MISMATCH", `Reference row '${snapshot.referenceRowId}' not found`);
         }
       }
 
       this.#externalTracks = [];
       for (const track of snapshot.tracks.external) {
         const check = validateTrack(m, track);
-        if (check.valid) {
-          this.#externalTracks.push(track);
-        } else {
-          invalid.push({
-            field: `tracks.external[${track.id}]`,
-            code: "IDENTITY_MISMATCH",
-            message: check.errors[0].message,
-          });
-        }
+        if (check.valid) this.#externalTracks.push(track);
+        else bad(`tracks.external[${track.id}]`, "IDENTITY_MISMATCH", check.errors[0].message);
       }
       if (this.#externalTracks.length > 0) applied.push("tracks.external");
 
       if (snapshot.selection) {
         const selErr = validateSelectionTarget(m, snapshot.selection);
-        if (selErr) {
-          invalid.push({ field: "selection", code: "INVALID_ARGUMENT", message: selErr });
-        } else {
+        if (selErr) bad("selection", "INVALID_ARGUMENT", selErr);
+        else {
           this.#selection = snapshot.selection;
           applied.push("selection");
         }
@@ -870,12 +757,11 @@ export class ViewerController {
     }
 
     this.#rebuildProjection();
-    this.viewport.cellWidth = Math.max(0.5, Math.min(40, snapshot.zoom.cellWidth));
-    this.viewport.cellHeight = Math.max(1, Math.min(40, snapshot.zoom.cellHeight));
+    this.#setZoomValues(snapshot.zoom.cellWidth, snapshot.zoom.cellHeight);
     this.viewport.setScroll(snapshot.scroll.x, snapshot.scroll.y);
     applied.push("zoom", "scroll");
 
-    this.#emit({ type: "view.changed", reason: "state.restore" });
+    this.#emitView("state.restore");
     return { applied, skipped, invalid };
   }
 
@@ -889,24 +775,27 @@ export class ViewerController {
       ...this.#model.embeddedTracks.filter((t) => t.exportVisible !== false).map((t) => t.id),
       ...this.#externalTracks.filter((t) => t.exportVisible !== false).map((t) => t.id),
     ];
-    const spec: FigureSpec = {
-      schemaVersion: 1,
-      rows: {
-        mode: "ids",
-        ids: Array.from(this.#projection.visibleRows, (r) => this.#model!.rows[r].id),
+    return renderFigureSvg(
+      this.#model,
+      {
+        schemaVersion: 1,
+        rows: {
+          mode: "ids",
+          ids: Array.from(this.#projection.visibleRows, (r) => this.#model!.rows[r].id),
+        },
+        columns:
+          this.#filter.columnRanges !== undefined
+            ? { mode: "ranges", ranges: this.#filter.columnRanges }
+            : { mode: "all" },
+        referenceRowId: this.referenceRowId ?? undefined,
+        palette: this.#palette,
+        tracks: trackOrder,
+        logoHeightMode: this.#logoMode,
+        theme: this.#theme === "dark" ? "dark" : "publication-light",
+        ...overrides,
       },
-      columns:
-        this.#filter.columnRanges !== undefined
-          ? { mode: "ranges", ranges: this.#filter.columnRanges }
-          : { mode: "all" },
-      referenceRowId: this.referenceRowId ?? undefined,
-      palette: this.#palette,
-      tracks: trackOrder,
-      logoHeightMode: this.#logoMode,
-      theme: this.#theme === "dark" ? "dark" : "publication-light",
-      ...overrides,
-    };
-    return renderFigureSvg(this.#model, spec, this.#externalTracks);
+      this.#externalTracks,
+    );
   }
 
   /** Idempotent cleanup. If the AlignmentModel was borrowed, it is NOT destroyed. */
@@ -914,11 +803,7 @@ export class ViewerController {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#workerClient.dispose();
-    if (!this.#borrowedModel) {
-      this.#model = null;
-    } else {
-      this.#model = null;
-    }
+    this.#model = null;
     this.#projection = null;
     this.#summary = null;
     this.#minimap = null;
@@ -928,37 +813,23 @@ export class ViewerController {
   }
 }
 
+function checkBounds(n: number, lo: number, hi: number, label: string): string | null {
+  return !Number.isInteger(n) || n < lo || n > hi ? `Selection ${label} ${n} out of bounds [${lo}, ${hi}]` : null;
+}
+
 function validateSelectionTarget(model: AlignmentModel, sel: SelectionTarget): string | null {
   switch (sel.kind) {
     case "column":
-      if (!Number.isInteger(sel.column) || sel.column < 1 || sel.column > model.width) {
-        return `Selection column ${sel.column} out of bounds [1, ${model.width}]`;
-      }
-      return null;
+      return checkBounds(sel.column, 1, model.width, "column");
     case "row":
-      if (!Number.isInteger(sel.origRow) || sel.origRow < 0 || sel.origRow >= model.rowCount) {
-        return `Selection row ${sel.origRow} out of bounds [0, ${model.rowCount - 1}]`;
-      }
-      return null;
+      return checkBounds(sel.origRow, 0, model.rowCount - 1, "row");
     case "cell":
-      if (!Number.isInteger(sel.origRow) || sel.origRow < 0 || sel.origRow >= model.rowCount) {
-        return `Selection cell row ${sel.origRow} out of bounds [0, ${model.rowCount - 1}]`;
-      }
-      if (!Number.isInteger(sel.column) || sel.column < 1 || sel.column > model.width) {
-        return `Selection cell column ${sel.column} out of bounds [1, ${model.width}]`;
-      }
-      return null;
+      return checkBounds(sel.origRow, 0, model.rowCount - 1, "cell row") ?? checkBounds(sel.column, 1, model.width, "cell column");
     case "insertion-boundary":
-      if (!Number.isInteger(sel.afterMatchColumn) || sel.afterMatchColumn < 0 || sel.afterMatchColumn > model.width) {
-        return `Selection boundary ${sel.afterMatchColumn} out of bounds [0, ${model.width}]`;
-      }
-      if (
-        sel.origRow !== undefined &&
-        (!Number.isInteger(sel.origRow) || sel.origRow < 0 || sel.origRow >= model.rowCount)
-      ) {
-        return `Selection boundary row ${sel.origRow} out of bounds [0, ${model.rowCount - 1}]`;
-      }
-      return null;
+      return (
+        checkBounds(sel.afterMatchColumn, 0, model.width, "boundary") ??
+        (sel.origRow !== undefined ? checkBounds(sel.origRow, 0, model.rowCount - 1, "boundary row") : null)
+      );
     default:
       return "Unknown selection target kind";
   }

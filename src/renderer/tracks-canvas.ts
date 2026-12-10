@@ -6,6 +6,7 @@ import { columnStatistics, type LogoHeightMode } from "../core/statistics.ts";
 import { projectTrack, type TrackSpec } from "../core/tracks.ts";
 import { LOGO_GLYPH_PATHS } from "../export/logo-paths.ts";
 import type { CompactColumnSummary } from "../worker/protocol.ts";
+import { mixTileHex } from "./matrix-canvas.ts";
 import type { ViewportGeometry } from "./viewport.ts";
 
 export interface TrackBandRenderSpec {
@@ -26,6 +27,29 @@ export interface TracksRenderOptions {
   readonly backgroundColor?: string;
   readonly accentColor?: string;
   readonly borderColor?: string;
+  readonly mutedColor?: string;
+  readonly isDark?: boolean;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function strokeSeg(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+}
+
+function fillPill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  if (typeof ctx.roundRect === "function" && w >= 4 && h >= 4) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
 }
 
 /**
@@ -39,9 +63,7 @@ export class TracksCanvasRenderer {
     if (typeof Path2D === "undefined") return null;
     if (!this.#path2dCache) {
       this.#path2dCache = new Map();
-      for (const [aa, d] of Object.entries(LOGO_GLYPH_PATHS)) {
-        this.#path2dCache.set(aa, new Path2D(d));
-      }
+      for (const [aa, d] of Object.entries(LOGO_GLYPH_PATHS)) this.#path2dCache.set(aa, new Path2D(d));
     }
     return this.#path2dCache.get(residue) ?? null;
   }
@@ -55,196 +77,227 @@ export class TracksCanvasRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, vw, totalH);
 
-    const range = viewport.getVisibleRange();
-    if (range.colEnd <= range.colStart) return 0;
+    const { colStart, colEnd } = viewport.getVisibleRange();
+    if (colEnd <= colStart) return 0;
 
     const cellW = viewport.cellWidth;
     const palette = opts.palette ?? "clustal";
     const logoMode = opts.logoMode ?? "occupancy-weighted";
-    const trackBg = opts.backgroundColor ?? "#f8fafc";
-    const border = opts.borderColor ?? "#cbd5e1";
-    const accent = opts.accentColor ?? "#2563eb";
+    const isDark = opts.isDark === true;
+    const trackBg = opts.backgroundColor ?? (isDark ? "#1c1c1e" : "#ffffff");
+    const border = opts.borderColor ?? (isDark ? "rgba(255,255,255,0.06)" : "rgba(60,60,67,0.07)");
+    const accent = opts.accentColor ?? (isDark ? "#0a84ff" : "#007aff");
+    const covColor = opts.mutedColor ?? (isDark ? "rgba(142,142,147,0.34)" : "rgba(142,142,147,0.28)");
+    const insColor = isDark ? "#ff9f0a" : "#ff9500";
+    const inset = cellW >= 10 ? 2.5 : cellW >= 6 ? 1.5 : 0.5;
+    const barW = Math.max(1, cellW - inset * 2);
+
+    const boundaryX = (boundary: number): number | null => {
+      const vc = projection.colToVisible[boundary === 0 ? 1 : boundary];
+      return vc !== undefined && vc >= colStart && vc < colEnd
+        ? viewport.colToViewportX(vc) + (boundary === 0 ? 0 : cellW)
+        : null;
+    };
 
     let cursorY = 0;
     let drawCalls = 0;
 
-    for (const band of bands) {
+    for (let bi = 0; bi < bands.length; bi++) {
+      const band = bands[bi];
       const y = cursorY;
       const h = band.height;
       cursorY += h;
 
       ctx.fillStyle = trackBg;
       ctx.fillRect(0, y, vw, h);
-      ctx.strokeStyle = border;
-      ctx.lineWidth = 0.5;
-      ctx.strokeRect(0, y + 0.25, vw, h - 0.5);
+      if (bi < bands.length - 1) {
+        ctx.strokeStyle = border;
+        ctx.lineWidth = 1;
+        strokeSeg(ctx, 0, y + h - 0.5, vw, y + h - 0.5);
+      }
       drawCalls += 2;
 
       if (band.kind === "logo") {
-        const usableH = h - 2;
-        for (let vc = range.colStart; vc < range.colEnd; vc++) {
-          const origCol = projection.visibleCols[vc];
-          const stats = columnStatistics(model, origCol, { logoMode });
+        const usableH = h - 10;
+        for (let vc = colStart; vc < colEnd; vc++) {
+          const stats = columnStatistics(model, projection.visibleCols[vc], { logoMode });
           if (stats.logo.length === 0) continue;
           const x = viewport.colToViewportX(vc);
-          let stackBottom = y + h - 1;
+          let stackBottom = y + h - 5;
           for (const letter of stats.logo) {
             const letterH = (letter.height / LOG2_20) * usableH;
             if (letterH < 0.75) continue;
             const yTop = stackBottom - letterH;
             ctx.fillStyle = logoLetterColor(letter.residue, palette);
             const path2d = this.#getLogoPath2D(letter.residue);
-            if (path2d && cellW >= 3) {
+            if (path2d && cellW >= 4) {
               ctx.save();
-              ctx.translate(x + 0.5, yTop);
-              ctx.scale((cellW - 1) / 100, letterH / 100);
+              ctx.translate(x + 1.75, yTop);
+              ctx.scale((cellW - 3.5) / 100, letterH / 100);
               ctx.fill(path2d, "evenodd");
               ctx.restore();
             } else {
-              ctx.fillRect(x, yTop, Math.max(1, cellW - 0.5), letterH);
+              ctx.fillRect(x + 0.5, yTop, Math.max(1, cellW - 1), letterH);
             }
             drawCalls++;
             stackBottom = yTop;
           }
         }
       } else if (band.kind === "conservation" || band.kind === "coverage") {
-        const arr = band.kind === "conservation" ? summary?.conservation : summary?.nonGapCoverage;
-        ctx.fillStyle = band.kind === "conservation" ? accent : "#0d9488";
-        for (let vc = range.colStart; vc < range.colEnd; vc++) {
+        const isCons = band.kind === "conservation";
+        const arr = isCons ? summary?.conservation : summary?.nonGapCoverage;
+        ctx.fillStyle = isCons ? accent : covColor;
+        if (isCons) ctx.globalAlpha = isDark ? 0.85 : 0.78;
+        for (let vc = colStart; vc < colEnd; vc++) {
           const origCol = projection.visibleCols[vc];
-          const val = arr
-            ? arr[origCol - 1]
-            : band.kind === "conservation"
-              ? columnStatistics(model, origCol).conservation
-              : columnStatistics(model, origCol).nonGapCoverage;
-          const barH = Math.max(0, Math.min(1, val)) * (h - 2);
+          const val = arr ? arr[origCol - 1] : isCons ? columnStatistics(model, origCol).conservation : columnStatistics(model, origCol).nonGapCoverage;
+          const barH = clamp01(val) * (h - 7);
           if (barH < 0.5) continue;
-          const x = viewport.colToViewportX(vc);
-          ctx.fillRect(x + 0.5, y + h - 1 - barH, Math.max(1, cellW - 1), barH);
+          fillPill(ctx, viewport.colToViewportX(vc) + inset, y + h - 3 - barH, barW, barH, 3);
           drawCalls++;
         }
+        ctx.globalAlpha = 1;
       } else if (band.kind === "insertion" && summary?.insertionFrequency) {
-        const insFreq = summary.insertionFrequency;
-        ctx.fillStyle = "#ea580c";
-        for (let vc = range.colStart; vc < range.colEnd; vc++) {
-          const origCol = projection.visibleCols[vc];
-          const freq = insFreq[origCol];
+        ctx.fillStyle = insColor;
+        for (let vc = colStart; vc < colEnd; vc++) {
+          const freq = summary.insertionFrequency[projection.visibleCols[vc]];
           if (freq <= 0) continue;
-          const barH = Math.max(1.5, freq * (h - 2));
-          const x = viewport.colToViewportX(vc) + cellW - 1.5;
-          ctx.fillRect(x, y + h - 1 - barH, 3, barH);
+          const barH = Math.max(4, freq * (h - 6));
+          fillPill(ctx, viewport.colToViewportX(vc) + cellW - 2, y + h - 3 - barH, 3.5, barH, 2);
           drawCalls++;
         }
       } else if (band.kind === "external" && band.track) {
-        drawCalls += this.#renderExternal(ctx, model, projection, viewport, band.track, range.colStart, range.colEnd, y, h, accent);
-      }
-    }
+        const projected = projectTrack(model, projection, band.track);
+        if (projected.kind === "scalar" && projected.domain) {
+          const [lo, hi] = projected.domain;
+          const span = hi - lo;
+          if (projected.coordinate === "insertion-boundary") {
+            ctx.fillStyle = insColor;
+            for (const pt of projected.scalarBoundaryPoints) {
+              const bx = boundaryX(pt.boundary);
+              if (bx === null) continue;
+              const barH = Math.max(3, clamp01((pt.value - lo) / span) * (h - 6));
+              fillPill(ctx, bx - 1.75, y + h - 3 - barH, 3.5, barH, 2);
+              drawCalls++;
+            }
+          } else if (projected.display === "line") {
+            const runs: [number, number][][] = [];
+            let cur: [number, number][] = [];
+            let prevVc = -2;
+            for (const pt of projected.scalarMatchPoints) {
+              if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
+              const px = viewport.colToViewportX(pt.visibleCol) + cellW / 2;
+              const py = y + h - 4 - clamp01((pt.value - lo) / span) * (h - 9);
+              if (pt.visibleCol !== prevVc + 1 && cur.length) {
+                runs.push(cur);
+                cur = [];
+              }
+              cur.push([px, py]);
+              prevVc = pt.visibleCol;
+            }
+            if (cur.length) runs.push(cur);
 
-    return drawCalls;
-  }
-
-  #renderExternal(
-    ctx: CanvasRenderingContext2D,
-    model: AlignmentModel,
-    projection: Projection,
-    viewport: ViewportGeometry,
-    track: TrackSpec,
-    colStart: number,
-    colEnd: number,
-    y: number,
-    h: number,
-    accent: string,
-  ): number {
-    let drawCalls = 0;
-    const cellW = viewport.cellWidth;
-    const projected = projectTrack(model, projection, track);
-
-    const boundaryToViewportX = (boundary: number): number | null => {
-      if (boundary === 0) {
-        const vc = projection.colToVisible[1];
-        return vc !== undefined && vc >= colStart && vc < colEnd ? viewport.colToViewportX(vc) : null;
-      }
-      const vc = projection.colToVisible[boundary];
-      if (vc !== undefined && vc >= colStart && vc < colEnd) {
-        return viewport.colToViewportX(vc) + cellW;
-      }
-      return null;
-    };
-
-    if (projected.kind === "scalar" && projected.domain) {
-      const [lo, hi] = projected.domain;
-      const span = hi - lo;
-
-      if (projected.coordinate === "insertion-boundary") {
-        ctx.fillStyle = "#ea580c";
-        for (const pt of projected.scalarBoundaryPoints) {
-          const bx = boundaryToViewportX(pt.boundary);
-          if (bx === null) continue;
-          const norm = Math.max(0, Math.min(1, (pt.value - lo) / span));
-          const barH = Math.max(1, norm * (h - 2));
-          ctx.fillRect(bx - 1.5, y + h - 1 - barH, 3, barH);
-          drawCalls++;
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1.8;
+            ctx.lineJoin = ctx.lineCap = "round";
+            const trace = (pts: [number, number][], move: boolean) => {
+              pts.forEach(([px, py], i) => (move && !i ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
+            };
+            for (const run of runs) {
+              if (run.length >= 2) {
+                ctx.fillStyle = isDark ? "rgba(10,132,255,0.14)" : "rgba(0,122,255,0.09)";
+                ctx.beginPath();
+                ctx.moveTo(run[0][0], y + h - 2);
+                trace(run, false);
+                ctx.lineTo(run[run.length - 1][0], y + h - 2);
+                ctx.fill();
+              }
+              ctx.beginPath();
+              trace(run, true);
+              ctx.stroke();
+              drawCalls += 2;
+            }
+          } else {
+            ctx.fillStyle = accent;
+            for (const pt of projected.scalarMatchPoints) {
+              if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
+              const barH = Math.max(1, clamp01((pt.value - lo) / span) * (h - 7));
+              fillPill(ctx, viewport.colToViewportX(pt.visibleCol) + inset, y + h - 3 - barH, barW, barH, 3);
+              drawCalls++;
+            }
+          }
+        } else if (projected.kind === "interval" || projected.kind === "marker") {
+          const uiFont = '-apple-system,BlinkMacSystemFont,"Helvetica Neue","Liberation Sans",sans-serif';
+          ctx.textBaseline = "middle";
+          if (projected.kind === "interval") {
+            ctx.font = `600 10.5px ${uiFont}`;
+            ctx.textAlign = "center";
+            for (const seg of projected.intervalSegments) {
+              if (seg.endVisibleCol < colStart || seg.startVisibleCol >= colEnd) continue;
+              const sx = viewport.colToViewportX(Math.max(colStart, seg.startVisibleCol)) + 1.5;
+              const sw = Math.max(4, viewport.colToViewportX(Math.min(colEnd - 1, seg.endVisibleCol)) + cellW - sx - 1.5);
+              const sy = y + 3;
+              const sh = Math.max(6, h - 6);
+              const col = seg.color ?? accent;
+              ctx.fillStyle = mixTileHex(col, isDark, false);
+              fillPill(ctx, sx, sy, sw, sh, 6);
+              if (seg.label && sw >= 22 && sh >= 10) {
+                ctx.fillStyle = isDark ? "#f5f5f7" : col;
+                ctx.fillText(seg.label, sx + sw / 2, sy + sh / 2 + 0.5, sw - 8);
+              }
+              drawCalls++;
+            }
+          } else {
+            const groups = new Map<string, { cx: number; items: (typeof projected.markerPoints)[number][] }>();
+            for (const mp of projected.markerPoints) {
+              let cx: number | null = null;
+              let key = "";
+              if (mp.kind === "boundary" && mp.boundary !== undefined) {
+                cx = boundaryX(mp.boundary);
+                key = `b:${mp.boundary}`;
+              } else if (mp.visibleCol !== undefined && mp.visibleCol >= colStart && mp.visibleCol < colEnd) {
+                cx = viewport.colToViewportX(mp.visibleCol) + cellW / 2;
+                key = `c:${mp.visibleCol}`;
+              }
+              if (cx === null) continue;
+              const g = groups.get(key) ?? { cx, items: [] };
+              g.items.push(mp);
+              groups.set(key, g);
+            }
+            ctx.font = `600 10px ${uiFont}`;
+            for (const g of groups.values()) {
+              const lead = g.items[0];
+              const col = lead.item.color ?? (lead.kind === "boundary" ? insColor : "#ff3b30");
+              const lbl = lead.item.label ?? (lead.item.alt ? `${lead.item.residue ?? ""}${lead.item.position}${lead.item.alt}` : "");
+              if (cellW >= 14 && lbl) {
+                const text = g.items.length > 1 ? `${lbl} +${g.items.length - 1}` : lbl;
+                const pw = (typeof ctx.measureText === "function" ? ctx.measureText(text).width : text.length * 6) + 16;
+                const ph = Math.min(18, h - 6);
+                const px = Math.max(2, Math.min(vw - pw - 2, g.cx - pw / 2));
+                const py = y + (h - ph) / 2;
+                ctx.fillStyle = mixTileHex(col, isDark, false);
+                fillPill(ctx, px, py, pw, ph, ph / 2);
+                ctx.fillStyle = col;
+                ctx.beginPath();
+                ctx.arc(px + 7.5, py + ph / 2, 2.75, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = isDark ? "#f5f5f7" : col;
+                ctx.textAlign = "left";
+                ctx.fillText(text, px + 13, py + ph / 2 + 0.5);
+                drawCalls += 3;
+              } else {
+                for (let idx = 0; idx < g.items.length; idx++) {
+                  const mp = g.items[idx];
+                  ctx.fillStyle = mp.item.color ?? (mp.kind === "boundary" ? insColor : "#ff3b30");
+                  ctx.beginPath();
+                  ctx.arc(g.cx, Math.max(y + 6, y + h - 7 - idx * 8), 3.4, 0, Math.PI * 2);
+                  ctx.fill();
+                  drawCalls++;
+                }
+              }
+            }
+          }
         }
-      } else if (projected.display === "line") {
-        ctx.strokeStyle = accent;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        let prevVc = -2;
-        for (const pt of projected.scalarMatchPoints) {
-          if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
-          const norm = Math.max(0, Math.min(1, (pt.value - lo) / span));
-          const px = viewport.colToViewportX(pt.visibleCol) + cellW / 2;
-          const py = y + h - 2 - norm * (h - 4);
-          if (pt.visibleCol !== prevVc + 1) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-          prevVc = pt.visibleCol;
-        }
-        ctx.stroke();
-        drawCalls++;
-      } else {
-        ctx.fillStyle = accent;
-        for (const pt of projected.scalarMatchPoints) {
-          if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
-          const norm = Math.max(0, Math.min(1, (pt.value - lo) / span));
-          const barH = Math.max(0.5, norm * (h - 2));
-          ctx.fillRect(viewport.colToViewportX(pt.visibleCol) + 0.5, y + h - 1 - barH, Math.max(1, cellW - 1), barH);
-          drawCalls++;
-        }
-      }
-    } else if (projected.kind === "interval") {
-      for (const seg of projected.intervalSegments) {
-        if (seg.endVisibleCol < colStart || seg.startVisibleCol >= colEnd) continue;
-        const clampedStart = Math.max(colStart, seg.startVisibleCol);
-        const clampedEnd = Math.min(colEnd - 1, seg.endVisibleCol);
-        const sx = viewport.colToViewportX(clampedStart);
-        const ex = viewport.colToViewportX(clampedEnd) + cellW;
-        ctx.fillStyle = seg.color ?? "#6366f1";
-        ctx.fillRect(sx, y + 2, Math.max(1, ex - sx), Math.max(2, h - 4));
-        drawCalls++;
-      }
-    } else if (projected.kind === "marker") {
-      const countsByKey = new Map<string, number>();
-      for (const mp of projected.markerPoints) {
-        let cx: number | null = null;
-        let stackKey: string;
-        if (mp.kind === "boundary" && mp.boundary !== undefined) {
-          cx = boundaryToViewportX(mp.boundary);
-          stackKey = `b:${mp.boundary}`;
-        } else if (mp.visibleCol !== undefined && mp.visibleCol >= colStart && mp.visibleCol < colEnd) {
-          cx = viewport.colToViewportX(mp.visibleCol) + cellW / 2;
-          stackKey = `c:${mp.visibleCol}`;
-        } else {
-          continue;
-        }
-        if (cx === null) continue;
-        const idx = countsByKey.get(stackKey) ?? 0;
-        countsByKey.set(stackKey, idx + 1);
-        const cy = Math.max(y + 4, y + h - 5 - idx * 6);
-        ctx.fillStyle = mp.item.color ?? (mp.kind === "boundary" ? "#ea580c" : "#dc2626");
-        ctx.beginPath();
-        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        drawCalls++;
       }
     }
 

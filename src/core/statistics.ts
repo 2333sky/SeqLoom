@@ -220,6 +220,17 @@ export function allColumnsStatistics(
   return out;
 }
 
+const noInsStats = (boundary: number, total: number): InsertionBoundaryStatistics => ({
+  boundary,
+  available: false,
+  reason: "format-has-no-insertions",
+  affected: 0,
+  total,
+  frequency: null,
+  meanLength: null,
+  maxLength: 0,
+});
+
 export function insertionStatistics(
   model: AlignmentModel,
   boundary: number,
@@ -228,18 +239,7 @@ export function insertionStatistics(
     throw new RangeError(`Invalid insertion boundary: ${boundary}`);
   }
   const total = model.rowCount;
-  if (model.source.format !== "a3m") {
-    return {
-      boundary,
-      available: false,
-      reason: "format-has-no-insertions",
-      affected: 0,
-      total,
-      frequency: null,
-      meanLength: null,
-      maxLength: 0,
-    };
-  }
+  if (model.source.format !== "a3m") return noInsStats(boundary, total);
 
   const { rowPtr, afterCol, strOffset } = model.insertionStore;
   let affected = 0;
@@ -280,20 +280,7 @@ export function allInsertionStatistics(model: AlignmentModel): InsertionBoundary
   const total = model.rowCount;
   const count = model.width + 1;
   if (model.source.format !== "a3m") {
-    const out: InsertionBoundaryStatistics[] = new Array(count);
-    for (let b = 0; b < count; b++) {
-      out[b] = {
-        boundary: b,
-        available: false,
-        reason: "format-has-no-insertions",
-        affected: 0,
-        total,
-        frequency: null,
-        meanLength: null,
-        maxLength: 0,
-      };
-    }
-    return out;
+    return Array.from({ length: count }, (_, b) => noInsStats(b, total));
   }
 
   const affected = new Uint32Array(count);
