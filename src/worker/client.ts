@@ -52,6 +52,7 @@ interface PendingJob {
  */
 export class AlignmentWorkerClient {
   readonly #port: WorkerPortLike | null;
+  readonly #ownsPort: boolean;
   readonly #onMessage: (ev: { data?: unknown }) => void;
   readonly #onError: (ev: { message?: string }) => void;
 
@@ -61,8 +62,9 @@ export class AlignmentWorkerClient {
   #activeJob: PendingJob | null = null;
   #inProcessController: AbortController | null = null;
 
-  constructor(port: WorkerPortLike | null = null) {
+  constructor(port: WorkerPortLike | null = null, ownsPort = true) {
     this.#port = port;
+    this.#ownsPort = ownsPort;
     this.#onMessage = (ev) => this.#handleWorkerMessage(ev.data as WorkerResponse);
     this.#onError = (ev) => {
       const job = this.#activeJob;
@@ -75,6 +77,10 @@ export class AlignmentWorkerClient {
       this.#port.addEventListener("message", this.#onMessage);
       this.#port.addEventListener("error", this.#onError);
     }
+  }
+
+  get workerActive(): boolean {
+    return this.#port !== null && !this.#disposed;
   }
 
   get currentGeneration(): number {
@@ -230,7 +236,9 @@ export class AlignmentWorkerClient {
     if (this.#port) {
       this.#port.removeEventListener("message", this.#onMessage);
       this.#port.removeEventListener("error", this.#onError);
-      this.#port.terminate?.();
+      if (this.#ownsPort) {
+        this.#port.terminate?.();
+      }
     }
   }
 }

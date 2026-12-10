@@ -1,5 +1,6 @@
 import { SeqLoomError } from "../core/errors.ts";
 import type { AlignmentModel, Format } from "../core/model.ts";
+import { Sha256, sha256Bytes } from "../core/sha256.ts";
 import { A3mFastaStreamParser, isColabFoldHeader } from "./a3m-fasta.ts";
 import { parseClustal } from "./clustal.ts";
 import {
@@ -51,13 +52,12 @@ export function detectFormat(text: string): Format {
   if (isColabFoldHeader(firstNonEmpty)) return "a3m";
 
   if (firstNonEmpty.startsWith(">")) {
-    // Check if any sequence line contains lowercase letters or '.' -> ambiguous between A3M and FASTA
     let sawLower = false;
     let sawDot = false;
     for (let i = firstIdx + 1; i < lines.length; i++) {
       const t = lines[i].trim();
       if (!t || t.startsWith(">")) continue;
-      if (t.includes("\0")) break; // stop at first MMseqs2 block
+      if (t.includes("\0")) break;
       if (/[a-z]/.test(t)) {
         sawLower = true;
         break;
@@ -81,7 +81,6 @@ export function detectFormat(text: string): Format {
 }
 
 function feedTextToA3mFasta(parser: A3mFastaStreamParser, text: string): void {
-  // Handle MMseqs2 null-byte block boundaries cleanly
   let start = 0;
   for (let i = 0; i <= text.length; i++) {
     const atEnd = i === text.length;
@@ -116,8 +115,10 @@ export function parseAlignment(
 
   let text: string;
   let byteLength: number;
+  let rawBytes: Uint8Array;
   if (typeof input === "string") {
-    byteLength = new TextEncoder().encode(input).byteLength;
+    rawBytes = new TextEncoder().encode(input);
+    byteLength = rawBytes.byteLength;
     if (byteLength > limits.maxBytes) {
       throw new SeqLoomError(
         "LIMIT_EXCEEDED",
@@ -133,6 +134,7 @@ export function parseAlignment(
         "Gzip-compressed input cannot be parsed synchronously; use parseAlignmentAsync() or parseAlignmentStream().",
       );
     }
+    rawBytes = input;
     byteLength = input.byteLength;
     if (byteLength > limits.maxBytes) {
       throw new SeqLoomError(
@@ -144,14 +146,16 @@ export function parseAlignment(
     text = new TextDecoder("utf-8", { fatal: false }).decode(input);
   }
 
+  const sha256 = options.sha256 ?? (options.computeSha256 ? sha256Bytes(rawBytes) : undefined);
+
   const format: Format =
     options.format && options.format !== "auto" ? options.format : detectFormat(text);
 
   if (format === "clustal") {
-    return parseClustal(text, { limits, duplicateNames, sha256: options.sha256 }, byteLength);
+    return parseClustal(text, { limits, duplicateNames, sha256 }, byteLength);
   }
   if (format === "stockholm") {
-    return parseStockholm(text, { limits, duplicateNames, sha256: options.sha256 }, byteLength);
+    return parseStockholm(text, { limits, duplicateNames, sha256 }, byteLength);
   }
 
   const parser = new A3mFastaStreamParser({
@@ -159,7 +163,7 @@ export function parseAlignment(
     limits,
     duplicateNames,
     blockIndex,
-    sha256: options.sha256,
+    sha256,
   });
   parser.addByteCount(byteLength);
   feedTextToA3mFasta(parser, text);
@@ -197,24 +201,8 @@ async function toAsyncIterable(
   };
 }
 
-async function computeSha256Hex(chunks: readonly Uint8Array[], totalBytes: number): Promise<string> {
-  const combined = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const c of chunks) {
-    combined.set(c, offset);
-    offset += c.byteLength;
-  }
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", combined);
-  const bytes = new Uint8Array(digest);
-  let hex = "";
-  for (let i = 0; i < bytes.length; i++) {
-    hex += bytes[i].toString(16).padStart(2, "0");
-  }
-  return hex;
-}
-
 /**
- * Wraps an AsyncIterable<Uint8Array> with automatic gzip decompression if the first two bytes are 0x1f 0x8b.
+ * Wraps an AsyncIterable<Uint8Array> with cross-chunk prefix-buffered gzip detection (handles 1-byte chunks!).
  * Uses Web Streams DecompressionStream('gzip') — works identically in Browser, Worker, and Node 22+.
  */
 async function* maybeGunzipStream(
@@ -222,30 +210,59 @@ async function* maybeGunzipStream(
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array> {
   const iter = source[Symbol.asyncIterator]();
-  const first = await iter.next();
-  if (first.done) return;
-  if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+  const prefixChunks: Uint8Array[] = [];
+  let prefixLen = 0;
 
-  const firstChunk = first.value;
-  if (!isGzipBytes(firstChunk)) {
-    yield firstChunk;
-    while (true) {
-      if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
-      const next = await iter.next();
-      if (next.done) break;
-      yield next.value;
+  // Buffer across chunks until at least 2 bytes are inspected or EOF
+  while (prefixLen < 2) {
+    if (signal?.aborted) {
+      await iter.return?.();
+      throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+    }
+    const next = await iter.next();
+    if (next.done) break;
+    if (next.value.byteLength === 0) continue;
+    prefixChunks.push(next.value);
+    prefixLen += next.value.byteLength;
+  }
+
+  if (prefixLen === 0) return;
+
+  // Inspect first 2 bytes across prefixChunks
+  const magic = new Uint8Array(Math.min(2, prefixLen));
+  let mOff = 0;
+  for (const c of prefixChunks) {
+    const take = Math.min(2 - mOff, c.byteLength);
+    magic.set(c.subarray(0, take), mOff);
+    mOff += take;
+    if (mOff >= 2) break;
+  }
+
+  if (!isGzipBytes(magic)) {
+    for (const c of prefixChunks) yield c;
+    try {
+      while (true) {
+        if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+        const next = await iter.next();
+        if (next.done) break;
+        yield next.value;
+      }
+    } finally {
+      if (signal?.aborted) await iter.return?.();
     }
     return;
   }
 
-  // Pipe raw chunks through standard Web DecompressionStream('gzip')
+  let prefixIdx = 0;
   const rawReadable = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(firstChunk);
-    },
     async pull(controller) {
       if (signal?.aborted) {
+        await iter.return?.();
         controller.error(new SeqLoomError("CANCELLED", "Parsing cancelled"));
+        return;
+      }
+      if (prefixIdx < prefixChunks.length) {
+        controller.enqueue(prefixChunks[prefixIdx++]);
         return;
       }
       const next = await iter.next();
@@ -266,7 +283,10 @@ async function* maybeGunzipStream(
   const reader = gunzipped.getReader();
   try {
     while (true) {
-      if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+      if (signal?.aborted) {
+        await reader.cancel();
+        throw new SeqLoomError("CANCELLED", "Parsing cancelled");
+      }
       const { done, value } = await reader.read();
       if (done) break;
       yield value;
@@ -283,10 +303,10 @@ async function* maybeGunzipStream(
 }
 
 /**
- * True single-pass streaming alignment parser supporting gzipped streams,
- * AbortSignal cancellation, resource limits, and optional SHA-256 verification.
- * For A3M/FASTA with explicit format, lines are streamed directly into Row-Slab + CSR buffers
- * without ever holding the full raw text in memory.
+ * Streaming alignment parser supporting arbitrary-chunk `.gz` decompression (including 1-byte chunks),
+ * O(1)-memory incremental SHA-256 hashing, AbortSignal cancellation, and strict byte/row/cell limits.
+ * - Explicit `a3m` / `fasta`: true single-pass line streaming (even with `computeSha256: true`).
+ * - `auto` / `clustal` / `stockholm`: bounded-memory streaming input (capped by `limits.maxBytes`).
  */
 export async function parseAlignmentStream(
   input: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>,
@@ -300,9 +320,7 @@ export async function parseAlignmentStream(
   if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Parsing cancelled");
 
   const asyncIter = await toAsyncIterable(input);
-
-  // If SHA-256 is requested over raw input bytes, collect raw chunks while respecting maxBytes
-  let rawChunksForHash: Uint8Array[] | null = options.computeSha256 ? [] : null;
+  const rawHasher = options.computeSha256 && !options.sha256 ? new Sha256() : null;
   let rawTotalBytes = 0;
 
   async function* tapRaw(src: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
@@ -316,15 +334,15 @@ export async function parseAlignmentStream(
           { byteLength: rawTotalBytes, maxBytes: limits.maxBytes },
         );
       }
-      if (rawChunksForHash) rawChunksForHash.push(chunk);
+      if (rawHasher) rawHasher.update(chunk);
       yield chunk;
     }
   }
 
   const decompressed = maybeGunzipStream(tapRaw(asyncIter), signal);
 
-  // Fast true-streaming path for explicit A3M or FASTA (zero full-text buffer!)
-  if ((options.format === "a3m" || options.format === "fasta") && !options.computeSha256) {
+  // True single-pass line streaming for explicit A3M or FASTA (now works with computeSha256: true too!)
+  if (options.format === "a3m" || options.format === "fasta") {
     const parser = new A3mFastaStreamParser({
       format: options.format,
       limits,
@@ -358,10 +376,13 @@ export async function parseAlignmentStream(
       const cleanTail = tail.endsWith("\r") ? tail.slice(0, -1) : tail;
       if (cleanTail.length > 0) parser.feedLine(cleanTail);
     }
+    if (rawHasher) {
+      parser.setSha256(rawHasher.digestHex());
+    }
     return parser.finish();
   }
 
-  // Buffered decompressed path for auto-detect, Clustal, Stockholm, or SHA-256 verification
+  // Bounded-memory path for auto-detect, Clustal, and Stockholm
   const chunks: Uint8Array[] = [];
   let totalDecompressed = 0;
   for await (const chunk of decompressed) {
@@ -384,17 +405,10 @@ export async function parseAlignmentStream(
     off += c.byteLength;
   }
 
-  const sha256 =
-    options.sha256 ??
-    (rawChunksForHash ? await computeSha256Hex(rawChunksForHash, rawTotalBytes) : undefined);
-
-  return parseAlignment(all, { ...options, sha256 });
+  const sha256 = options.sha256 ?? (rawHasher ? rawHasher.digestHex() : undefined);
+  return parseAlignment(all, { ...options, sha256, computeSha256: false });
 }
 
-/**
- * Convenience async parser accepting string, Uint8Array (plain or .gz), Blob/File,
- * ReadableStream<Uint8Array>, or AsyncIterable<Uint8Array>.
- */
 export async function parseAlignmentAsync(
   input: string | Uint8Array | Blob | ReadableStream<Uint8Array> | AsyncIterable<Uint8Array>,
   options: ParseOptions = {},

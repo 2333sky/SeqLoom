@@ -7,7 +7,7 @@ import type { TrackSpec } from "../core/tracks.ts";
 import type { FigureSpec } from "../export/figure-spec.ts";
 import type { ParseOptions } from "../parsers/limits.ts";
 import type { SelectionTarget } from "../renderer/overlay-canvas.ts";
-import type { WorkerParseInput } from "../worker/protocol.ts";
+import type { WorkerParseInput, WorkerPortLike } from "../worker/protocol.ts";
 
 export type PresentationMode = "studio" | "embedded" | "compact" | "auto";
 export type ResolvedPresentation = "studio" | "embedded" | "compact";
@@ -65,6 +65,8 @@ export interface ViewStateV1 {
   readonly source: {
     readonly format: Format;
     readonly sha256?: string;
+    readonly parsedSha256?: string;
+    readonly blockIndex?: number;
     readonly rowCount: number;
     readonly width: number;
   } | null;
@@ -151,6 +153,8 @@ export type ViewerListener = (event: ViewerEvent) => void;
 export interface CreateViewerOptions {
   readonly source?: ViewerSourceInput;
   readonly format?: Format | "auto";
+  /** Optional Worker instance, factory, or "none" to force in-process parsing (e.g. strict CSP). */
+  readonly worker?: WorkerPortLike | (() => WorkerPortLike) | "none";
   readonly presentation?: PresentationMode;
   readonly theme?: ThemeMode;
   readonly themeTokens?: ThemeTokens;

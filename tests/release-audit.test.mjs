@@ -46,19 +46,24 @@ test("SL-AC12: Dependency boundary audit — browser/core modules have zero Node
   }
 });
 
-test("SL-AC12: Base embeddable renderer bundle stays strictly under 35 KiB gzip", async () => {
-  const built = await esbuild.build({
-    entryPoints: [resolve(ROOT, "src/renderer/index.ts")],
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    target: "es2022",
-    minify: true,
-    write: false,
-    treeShaking: true,
-  });
-  const gzipKiB = gzipSync(built.outputFiles[0].contents, { level: 9 }).byteLength / 1024;
-  assert.ok(gzipKiB < 35, `Expected seqloom/renderer gzip (${gzipKiB.toFixed(2)} KiB) < 35 KiB`);
+test("SL-AC12: Separate browser bundle budgets (seqloom/renderer < 15 KiB gzip, seqloom/viewer < 45 KiB gzip)", async () => {
+  const buildGzipKiB = async (entry) => {
+    const built = await esbuild.build({
+      entryPoints: [resolve(ROOT, entry)],
+      bundle: true,
+      format: "esm",
+      platform: "browser",
+      target: "es2022",
+      minify: true,
+      write: false,
+      treeShaking: true,
+    });
+    return gzipSync(built.outputFiles[0].contents, { level: 9 }).byteLength / 1024;
+  };
+  const rendererKiB = await buildGzipKiB("src/renderer/index.ts");
+  const viewerKiB = await buildGzipKiB("src/viewer/index.ts");
+  assert.ok(rendererKiB < 15, `Expected seqloom/renderer gzip (${rendererKiB.toFixed(2)} KiB) < 15 KiB`);
+  assert.ok(viewerKiB < 45, `Expected seqloom/viewer gzip (${viewerKiB.toFixed(2)} KiB) < 45 KiB`);
 });
 
 test("SL-AC12: Offline Studio HTML has zero external network script/stylesheet URLs", () => {

@@ -6,7 +6,21 @@ const ROOT = resolve(import.meta.dirname, "../..");
 const OUT_DIR = resolve(ROOT, "dist/studio");
 const OUT_FILE = resolve(OUT_DIR, "seqloom-studio.html");
 
-const built = await esbuild.build({
+// 1. Independently bundle the real Web Worker entrypoint so offline Studio runs off-main-thread
+const workerBuilt = await esbuild.build({
+  entryPoints: [resolve(ROOT, "src/worker/entry.ts")],
+  bundle: true,
+  format: "iife",
+  platform: "browser",
+  target: "es2022",
+  minify: true,
+  write: false,
+  external: ["@resvg/resvg-js"],
+});
+const workerJs = workerBuilt.outputFiles[0].text;
+
+// 2. Bundle Studio main application
+const appBuilt = await esbuild.build({
   entryPoints: [resolve(ROOT, "apps/studio/index.ts")],
   bundle: true,
   format: "iife",
@@ -17,7 +31,9 @@ const built = await esbuild.build({
   external: ["@resvg/resvg-js"],
 });
 
-const js = built.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
+const appJs = appBuilt.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
+const workerLiteral = JSON.stringify(workerJs).replaceAll("</script>", "<\\/script>");
+
 const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -31,11 +47,14 @@ const html = `<!doctype html>
 </head>
 <body>
   <div id="seqloom-studio-root"></div>
-  <script>${js}</script>
+  <script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};</script>
+  <script>${appJs}</script>
 </body>
 </html>
 `;
 
 mkdirSync(OUT_DIR, { recursive: true });
 writeFileSync(OUT_FILE, html, "utf8");
-console.log(`Built offline Studio HTML -> ${OUT_FILE} (${(Buffer.byteLength(html, "utf8") / 1024).toFixed(1)} KiB)`);
+console.log(
+  `Built offline Studio HTML -> ${OUT_FILE} (${(Buffer.byteLength(html, "utf8") / 1024).toFixed(1)} KiB, includes embedded Web Worker ${(Buffer.byteLength(workerJs, "utf8") / 1024).toFixed(1)} KiB)`,
+);

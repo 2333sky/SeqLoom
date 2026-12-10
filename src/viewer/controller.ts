@@ -61,6 +61,7 @@ export interface SiteInspectionSnapshot {
 
 export interface ControllerOptions {
   readonly workerPort?: WorkerPortLike | null;
+  readonly ownsWorker?: boolean;
   readonly presentation?: PresentationMode;
   readonly theme?: ThemeMode;
   readonly palette?: PaletteName;
@@ -111,7 +112,10 @@ export class ViewerController {
   #hoveredCell: { visibleRow: number; visibleCol: number } | null = null;
 
   constructor(options: ControllerOptions = {}) {
-    this.#workerClient = new AlignmentWorkerClient(options.workerPort ?? null);
+    this.#workerClient = new AlignmentWorkerClient(
+      options.workerPort ?? null,
+      options.ownsWorker ?? true,
+    );
     this.#presentation = options.presentation ?? "auto";
     this.#containerWidth = options.viewportWidth ?? 1200;
     this.#theme = options.theme ?? "light";
@@ -124,6 +128,10 @@ export class ViewerController {
       cellHeight: 18,
       dpr: options.dpr ?? 1,
     });
+  }
+
+  get workerActive(): boolean {
+    return this.#workerClient.workerActive;
   }
 
   get model(): AlignmentModel | null {
@@ -668,6 +676,8 @@ export class ViewerController {
         ? {
             format: this.#model.source.format,
             sha256: this.#model.source.sha256,
+            parsedSha256: this.#model.source.parsedSha256,
+            blockIndex: this.#model.source.blockIndex,
             rowCount: this.#model.rowCount,
             width: this.#model.width,
           }
@@ -691,7 +701,12 @@ export class ViewerController {
 
   /**
    * Restores a ViewState@1 snapshot against the currently loaded model, returning
-   * precise applied / skipped / invalid diagnostics. Never applies stale selection to a different source.
+   * precise applied / skipped / invalid diagnostics (v0.3 P0 #1):
+   * - Visual preferences always apply safely.
+   * - Scientific selection, referenceRowId, and external tracks REQUIRE verified
+   *   cryptographic identity (parsedSha256, or raw sha256 + format + blockIndex);
+   *   missing digests or mismatched sources NEVER reuse stale selections or tracks.
+   * - Selection coordinates are strictly bounds-checked against model dimensions.
    */
   restoreState(snapshot: ViewStateV1): StateRestoreReport {
     const applied: string[] = [];
@@ -720,37 +735,66 @@ export class ViewerController {
     if (!this.#model) {
       if (snapshot.selection) skipped.push({ field: "selection", reason: "no-model-loaded" });
       if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason: "no-model-loaded" });
+      if (snapshot.tracks.external.length > 0) {
+        skipped.push({ field: "tracks.external", reason: "no-model-loaded" });
+      }
       return { applied, skipped, invalid };
     }
 
-    // Check source identity compatibility before restoring source-bound fields
-    let sourceMatches = true;
-    if (snapshot.source) {
-      const m = this.#model;
-      if (snapshot.source.sha256 && m.source.sha256 && snapshot.source.sha256 !== m.source.sha256) {
-        sourceMatches = false;
-      } else if (
-        snapshot.source.format !== m.source.format ||
-        snapshot.source.rowCount !== m.rowCount ||
-        snapshot.source.width !== m.width
-      ) {
-        sourceMatches = false;
-      }
+    // Strict identity verification: NEVER infer identity solely from rowCount/width!
+    const m = this.#model;
+    let identityStatus: "verified" | "changed" | "unverified";
+    if (!snapshot.source) {
+      identityStatus = "unverified";
+    } else if (snapshot.source.parsedSha256) {
+      identityStatus =
+        snapshot.source.parsedSha256.toLowerCase() === m.source.parsedSha256.toLowerCase()
+          ? "verified"
+          : "changed";
+    } else if (snapshot.source.sha256 && m.source.sha256) {
+      const sameRaw = snapshot.source.sha256.toLowerCase() === m.source.sha256.toLowerCase();
+      const sameFormat = snapshot.source.format === m.source.format;
+      const sameBlock = (snapshot.source.blockIndex ?? 0) === m.source.blockIndex;
+      identityStatus = sameRaw && sameFormat && sameBlock ? "verified" : "changed";
+    } else if (
+      snapshot.source.format !== m.source.format ||
+      snapshot.source.rowCount !== m.rowCount ||
+      snapshot.source.width !== m.width ||
+      (snapshot.source.blockIndex !== undefined && snapshot.source.blockIndex !== m.source.blockIndex)
+    ) {
+      identityStatus = "changed";
+    } else {
+      // Dimensions match, but no verifiable cryptographic digest exists -> refuse silent reuse!
+      identityStatus = "unverified";
     }
 
-    if (!sourceMatches) {
-      if (snapshot.referenceRowId) {
-        skipped.push({ field: "referenceRowId", reason: "source-identity-changed" });
-      }
-      if (snapshot.selection) {
-        skipped.push({ field: "selection", reason: "source-identity-changed" });
-      }
+    if (identityStatus !== "verified") {
+      const reason = identityStatus === "changed" ? "source-identity-changed" : "identity-unverified";
+      if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason });
+      if (snapshot.selection) skipped.push({ field: "selection", reason });
       if (snapshot.tracks.external.length > 0) {
-        skipped.push({ field: "tracks.external", reason: "source-identity-changed" });
+        // Sequence-bound tracks with explicit sequenceSha256 may still be validated independently
+        let appliedAnyTrack = false;
+        const kept: TrackSpec[] = [];
+        for (const track of snapshot.tracks.external) {
+          if (track.binding.sequenceSha256) {
+            const check = validateTrack(m, track);
+            if (check.valid) {
+              kept.push(track);
+              appliedAnyTrack = true;
+            } else {
+              skipped.push({ field: `tracks.external[${track.id}]`, reason });
+            }
+          } else {
+            skipped.push({ field: `tracks.external[${track.id}]`, reason });
+          }
+        }
+        this.#externalTracks = kept;
+        if (appliedAnyTrack) applied.push("tracks.external");
       }
     } else {
       if (snapshot.referenceRowId) {
-        const idx = this.#model.findRowById(snapshot.referenceRowId);
+        const idx = m.findRowById(snapshot.referenceRowId);
         if (idx !== null) {
           this.#referenceRow = idx;
           applied.push("referenceRowId");
@@ -765,7 +809,7 @@ export class ViewerController {
 
       this.#externalTracks = [];
       for (const track of snapshot.tracks.external) {
-        const check = validateTrack(this.#model, track);
+        const check = validateTrack(m, track);
         if (check.valid) {
           this.#externalTracks.push(track);
         } else {
@@ -779,8 +823,13 @@ export class ViewerController {
       if (this.#externalTracks.length > 0) applied.push("tracks.external");
 
       if (snapshot.selection) {
-        this.#selection = snapshot.selection;
-        applied.push("selection");
+        const selErr = validateSelectionTarget(m, snapshot.selection);
+        if (selErr) {
+          invalid.push({ field: "selection", code: "INVALID_ARGUMENT", message: selErr });
+        } else {
+          this.#selection = snapshot.selection;
+          applied.push("selection");
+        }
       }
     }
 
@@ -840,5 +889,41 @@ export class ViewerController {
     this.#refStats = null;
     this.#emit({ type: "disposed" });
     this.#listeners.clear();
+  }
+}
+
+function validateSelectionTarget(model: AlignmentModel, sel: SelectionTarget): string | null {
+  switch (sel.kind) {
+    case "column":
+      if (!Number.isInteger(sel.column) || sel.column < 1 || sel.column > model.width) {
+        return `Selection column ${sel.column} out of bounds [1, ${model.width}]`;
+      }
+      return null;
+    case "row":
+      if (!Number.isInteger(sel.origRow) || sel.origRow < 0 || sel.origRow >= model.rowCount) {
+        return `Selection row ${sel.origRow} out of bounds [0, ${model.rowCount - 1}]`;
+      }
+      return null;
+    case "cell":
+      if (!Number.isInteger(sel.origRow) || sel.origRow < 0 || sel.origRow >= model.rowCount) {
+        return `Selection cell row ${sel.origRow} out of bounds [0, ${model.rowCount - 1}]`;
+      }
+      if (!Number.isInteger(sel.column) || sel.column < 1 || sel.column > model.width) {
+        return `Selection cell column ${sel.column} out of bounds [1, ${model.width}]`;
+      }
+      return null;
+    case "insertion-boundary":
+      if (!Number.isInteger(sel.afterMatchColumn) || sel.afterMatchColumn < 0 || sel.afterMatchColumn > model.width) {
+        return `Selection boundary ${sel.afterMatchColumn} out of bounds [0, ${model.width}]`;
+      }
+      if (
+        sel.origRow !== undefined &&
+        (!Number.isInteger(sel.origRow) || sel.origRow < 0 || sel.origRow >= model.rowCount)
+      ) {
+        return `Selection boundary row ${sel.origRow} out of bounds [0, ${model.rowCount - 1}]`;
+      }
+      return null;
+    default:
+      return "Unknown selection target kind";
   }
 }

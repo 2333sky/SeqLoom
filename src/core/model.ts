@@ -5,19 +5,56 @@ import {
   isResidueCode,
 } from "./alphabet.ts";
 import { SeqLoomError, type Diagnostic } from "./errors.ts";
+import { sha256String } from "./sha256.ts";
 import type { TrackSpec } from "./tracks.ts";
 
-export const SLAB_ROWS = 1024;
+export const MAX_SLAB_ROWS = 1024;
+export const SLAB_ROWS = MAX_SLAB_ROWS;
 export const SLAB_SHIFT = 10;
 export const SLAB_MASK = SLAB_ROWS - 1;
+export const TARGET_SLAB_BYTES = 2 * 1024 * 1024; // ~2 MiB per slab cap for shallow-wide MSAs
+
+/**
+ * Selects an optimal power-of-2 slab row count based on match width so shallow-wide
+ * alignments (e.g. 1 x 100,000) never allocate 98 MiB for a single slab, while deep
+ * alignments (width <= 2,048) still use full 1024-row slabs with O(1) bitshift indexing.
+ */
+export function chooseSlabShift(width: number): number {
+  if (width <= 0) return 10;
+  const maxRowsForBudget = Math.max(1, Math.floor(TARGET_SLAB_BYTES / width));
+  const clamped = Math.min(MAX_SLAB_ROWS, maxRowsForBudget);
+  return Math.floor(Math.log2(clamped));
+}
 
 export type Format = "a3m" | "fasta" | "clustal" | "stockholm";
 
+/**
+ * Canonical biological sequence identity (v0.3 P0 #2):
+ * Normalization `protein-ungapped@1` includes all uppercase biological match residues
+ * (standard 20 AA + U/O/B/Z/J/X) and uppercased A3M insertion residues, excluding '-' gaps and '*' stops.
+ */
+export interface SequenceIdentity {
+  readonly algorithm: "sha256";
+  readonly normalization: "protein-ungapped@1";
+  readonly sha256: string;
+  readonly length: number;
+}
+
 export interface SourceMeta {
   readonly format: Format;
+  /** Raw input byte SHA-256 digest (when computed or provided). */
   readonly sha256?: string;
+  /**
+   * Always-available deterministic SHA-256 of the parsed alignment semantics
+   * (format + blockIndex + dimensions + match matrix + CSR insertions).
+   * Distinguishes different blocks, formats, or content even when raw sha256 is absent.
+   */
+  readonly parsedSha256: string;
+  /** 0-based parsed alignment block index (relevant for MMseqs2 \0 multi-block A3M). */
+  readonly blockIndex: number;
   readonly byteLength: number;
   readonly chainLengths?: readonly number[];
+  readonly chainCardinality?: readonly number[];
   readonly blockCount?: number;
 }
 
@@ -75,6 +112,7 @@ export interface TransferableAlignmentData {
   readonly source: SourceMeta;
   readonly rowCount: number;
   readonly width: number;
+  readonly slabShift?: number;
   readonly rows: readonly RowMeta[];
   readonly slabs: readonly Uint8Array[];
   readonly insertions: InsertionStore;
@@ -83,15 +121,8 @@ export interface TransferableAlignmentData {
 }
 
 interface CachedRowIndex {
-  /** Length = width. 1-based residuePosition, or 0 for gap/stop. */
   readonly colToRes: Int32Array;
-  /**
-   * Length = residueLength.
-   * Positive value c => match column c (1-based).
-   * Negative value -(localInsIdx + 1) => insertion index relative to rowPtr[row].
-   */
   readonly resToTarget: Int32Array;
-  /** Length = row insertion count. 1-based starting residue position of each insertion. */
   readonly insStartRes: Uint32Array;
 }
 
@@ -111,16 +142,20 @@ export class AlignmentModel {
   readonly source: SourceMeta;
   readonly rowCount: number;
   readonly width: number;
+  readonly slabShift: number;
+  readonly slabRows: number;
   readonly rows: readonly RowMeta[];
   readonly embeddedTracks: readonly TrackSpec[];
   readonly diagnostics: readonly Diagnostic[];
 
+  readonly #slabMask: number;
   readonly #slabs: readonly Uint8Array[];
   readonly #insertions: InsertionStore;
   readonly #idToIndex: Map<string, number>;
   readonly #nameToIndices: Map<string, number[]>;
   readonly #coordCache: Map<number, CachedRowIndex>;
   readonly #coordCacheCapacity: number;
+  readonly #seqIdentityCache = new Map<number, SequenceIdentity>();
 
   constructor(data: TransferableAlignmentData, coordCacheCapacity = DEFAULT_COORD_LRU_CAPACITY) {
     if (data.rowCount <= 0 || data.width <= 0) {
@@ -133,9 +168,16 @@ export class AlignmentModel {
       throw new SeqLoomError("INVALID_ARGUMENT", "InsertionStore rowPtr length mismatch");
     }
 
+    this.slabShift = data.slabShift ?? SLAB_SHIFT;
+    this.slabRows = 1 << this.slabShift;
+    this.#slabMask = this.slabRows - 1;
+
     this.source = Object.freeze({
       ...data.source,
       chainLengths: data.source.chainLengths ? Object.freeze([...data.source.chainLengths]) : undefined,
+      chainCardinality: data.source.chainCardinality
+        ? Object.freeze([...data.source.chainCardinality])
+        : undefined,
     });
     this.rowCount = data.rowCount;
     this.width = data.width;
@@ -161,22 +203,30 @@ export class AlignmentModel {
     }
   }
 
-  /** Number of slabs holding the row-major matrix. */
   get slabCount(): number {
     return this.#slabs.length;
   }
 
-  /** Total number of insertion runs across all rows. */
+  /** Actual allocated bytes across slabs + CSR arrays (for accurate memory budgeting/caching). */
+  get allocatedBytes(): number {
+    let bytes = 0;
+    for (const s of this.#slabs) bytes += s.byteLength;
+    bytes +=
+      this.#insertions.rowPtr.byteLength +
+      this.#insertions.afterCol.byteLength +
+      this.#insertions.strOffset.byteLength +
+      this.#insertions.seqBytes.byteLength;
+    return bytes;
+  }
+
   get totalInsertions(): number {
     return this.#insertions.totalInsertions;
   }
 
-  /** Read-only access to CSR insertion buffers (for statistics/renderers). */
   get insertionStore(): InsertionStore {
     return this.#insertions;
   }
 
-  /** Current number of cached row coordinate tables (for diagnostics/tests). */
   get coordCacheSize(): number {
     return this.#coordCache.size;
   }
@@ -193,45 +243,35 @@ export class AlignmentModel {
     }
   }
 
-  /** Fast internal numeric code access (0-based row, 1-based match column). */
   codeAt(row: number, column: number): number {
     this.#assertRow(row);
     this.#assertColumn(column);
-    return this.#slabs[row >> SLAB_SHIFT][(row & SLAB_MASK) * this.width + (column - 1)];
+    return this.#slabs[row >> this.slabShift][(row & this.#slabMask) * this.width + (column - 1)];
   }
 
-  /** Fast unchecked numeric code access for tight inner loops (0-based row and 0-based col). */
   codeAtUnchecked(row: number, colZeroBased: number): number {
-    return this.#slabs[row >> SLAB_SHIFT][(row & SLAB_MASK) * this.width + colZeroBased];
+    return this.#slabs[row >> this.slabShift][(row & this.#slabMask) * this.width + colZeroBased];
   }
 
-  /** Character at 0-based row and 1-based match column. */
   at(row: number, column: number): string {
     return codeToChar(this.codeAt(row, column));
   }
 
-  /** Returns a copy of a row's match-column codes (read-only isolation). */
   copyRowCodes(row: number): Uint8Array {
     this.#assertRow(row);
-    const slab = this.#slabs[row >> SLAB_SHIFT];
-    const start = (row & SLAB_MASK) * this.width;
+    const slab = this.#slabs[row >> this.slabShift];
+    const start = (row & this.#slabMask) * this.width;
     return slab.slice(start, start + this.width);
   }
 
-  /** Returns the deterministic row index for an exact row ID ("r0"), or null if absent. */
   findRowById(id: string): number | null {
     return this.#idToIndex.get(id) ?? null;
   }
 
-  /** Returns all 0-based row indices whose original header name matches. */
   findRowsByName(name: string): readonly number[] {
     return this.#nameToIndices.get(name) ?? [];
   }
 
-  /**
-   * Resolves a user/CLI row reference: 0-based integer, exact rowId ("r0"), or unique sequence name.
-   * Returns `ambiguous` when multiple rows share the same sequence name.
-   */
   resolveRow(ref: string | number): CoordinateResult<number> {
     if (typeof ref === "number") {
       if (Number.isInteger(ref) && ref >= 0 && ref < this.rowCount) {
@@ -253,7 +293,6 @@ export class AlignmentModel {
     return { status: "unmapped", reason: "row-not-found" };
   }
 
-  /** Returns all insertions in a 0-based row, ordered by afterMatchColumn. */
   getRowInsertions(row: number): InsertionRecord[] {
     this.#assertRow(row);
     const { rowPtr, afterCol, strOffset, seqBytes } = this.#insertions;
@@ -270,7 +309,6 @@ export class AlignmentModel {
     return result;
   }
 
-  /** Returns the insertion string at (row, afterMatchColumn), or null if none. */
   getInsertionAt(row: number, afterMatchColumn: number): string | null {
     this.#assertRow(row);
     if (!Number.isInteger(afterMatchColumn) || afterMatchColumn < 0 || afterMatchColumn > this.width) {
@@ -279,7 +317,6 @@ export class AlignmentModel {
     const { rowPtr, afterCol, strOffset, seqBytes } = this.#insertions;
     let lo = rowPtr[row];
     let hi = rowPtr[row + 1] - 1;
-    // Binary search on strictly ascending afterCol within the row
     while (lo <= hi) {
       const mid = (lo + hi) >>> 1;
       const boundary = afterCol[mid];
@@ -295,8 +332,8 @@ export class AlignmentModel {
   /** Reconstructs the full unaligned biological residue sequence (uppercase match + lowercase insertions, no gaps/stops). */
   getRowSequence(row: number): string {
     this.#assertRow(row);
-    const slab = this.#slabs[row >> SLAB_SHIFT];
-    const offset = (row & SLAB_MASK) * this.width;
+    const slab = this.#slabs[row >> this.slabShift];
+    const offset = (row & this.#slabMask) * this.width;
     const { rowPtr, afterCol, strOffset, seqBytes } = this.#insertions;
     let insIdx = rowPtr[row];
     const insEnd = rowPtr[row + 1];
@@ -317,17 +354,47 @@ export class AlignmentModel {
     return parts.join("");
   }
 
+  /**
+   * Computes (and caches) the canonical `protein-ungapped@1` SequenceIdentity for a row:
+   * uppercase biological residues including A3M insertions & U/O/B/Z/J/X, excluding '-' gaps and '*' stops.
+   */
+  getRowSequenceIdentity(row: number): SequenceIdentity {
+    this.#assertRow(row);
+    const cached = this.#seqIdentityCache.get(row);
+    if (cached) return cached;
+    const normalized = this.getRowSequence(row).toUpperCase();
+    const id: SequenceIdentity = Object.freeze({
+      algorithm: "sha256",
+      normalization: "protein-ungapped@1",
+      sha256: sha256String(normalized),
+      length: normalized.length,
+    });
+    this.#seqIdentityCache.set(row, id);
+    return id;
+  }
+
+  /** Finds all 0-based row indices matching a canonical `protein-ungapped@1` sequenceSha256. */
+  findRowsBySequenceSha256(sequenceSha256: string): number[] {
+    const target = sequenceSha256.toLowerCase();
+    const matches: number[] = [];
+    for (let r = 0; r < this.rowCount; r++) {
+      if (this.getRowSequenceIdentity(r).sha256 === target) {
+        matches.push(r);
+      }
+    }
+    return matches;
+  }
+
   #getRowCoordIndex(row: number): CachedRowIndex {
     const existing = this.#coordCache.get(row);
     if (existing) {
-      // Refresh LRU recency
       this.#coordCache.delete(row);
       this.#coordCache.set(row, existing);
       return existing;
     }
 
-    const slab = this.#slabs[row >> SLAB_SHIFT];
-    const rowOffset = (row & SLAB_MASK) * this.width;
+    const slab = this.#slabs[row >> this.slabShift];
+    const rowOffset = (row & this.#slabMask) * this.width;
     const { rowPtr, afterCol, strOffset } = this.#insertions;
     const insStart = rowPtr[row];
     const insEnd = rowPtr[row + 1];
@@ -338,7 +405,7 @@ export class AlignmentModel {
     const resToTarget = new Int32Array(resLen);
     const insStartRes = new Uint32Array(insCount);
 
-    let resPos = 0; // 1-based counter as we increment
+    let resPos = 0;
     let localIns = 0;
 
     for (let boundary = 0; boundary <= this.width; boundary++) {
@@ -358,7 +425,7 @@ export class AlignmentModel {
         if (isResidueCode(code)) {
           resPos++;
           colToRes[boundary] = resPos;
-          resToTarget[resPos - 1] = boundary + 1; // 1-based match column
+          resToTarget[resPos - 1] = boundary + 1;
         }
       }
     }
@@ -372,7 +439,6 @@ export class AlignmentModel {
     return index;
   }
 
-  /** Structured coordinate resolution: 1-based match column -> 1-based biological residuePosition. */
   resolveColumnToResidue(row: number, column: number): CoordinateResult<number> {
     if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
       return { status: "unmapped", reason: "row-not-found" };
@@ -387,7 +453,6 @@ export class AlignmentModel {
     return { status: "mapped", value: index.colToRes[column - 1] };
   }
 
-  /** Convenience nullable wrapper for 1-based match column -> 1-based biological residuePosition. */
   columnToResidue(row: number, column: number): number | null {
     this.#assertRow(row);
     this.#assertColumn(column);
@@ -395,7 +460,6 @@ export class AlignmentModel {
     return res.status === "mapped" ? res.value : null;
   }
 
-  /** Structured coordinate resolution: 1-based biological residuePosition -> LocalPosition (match or insertion). */
   resolveResidueToLocal(row: number, position: number): CoordinateResult<LocalPosition> {
     if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
       return { status: "unmapped", reason: "row-not-found" };
@@ -420,7 +484,6 @@ export class AlignmentModel {
     };
   }
 
-  /** Convenience nullable wrapper for 1-based biological residuePosition -> LocalPosition. */
   residueToLocal(row: number, position: number): LocalPosition | null {
     this.#assertRow(row);
     if (!Number.isInteger(position) || position < 1) {
@@ -430,10 +493,6 @@ export class AlignmentModel {
     return res.status === "mapped" ? res.value : null;
   }
 
-  /**
-   * Produces a payload + Transferable ArrayBuffer list for zero-copy Web Worker postMessage.
-   * Warning: transferring the returned ArrayBuffers detaches them from the current thread.
-   */
   toTransferable(): { data: TransferableAlignmentData; transferables: ArrayBuffer[] } {
     const seen = new Set<ArrayBuffer>();
     const transferables: ArrayBuffer[] = [];
@@ -454,6 +513,7 @@ export class AlignmentModel {
         source: this.source,
         rowCount: this.rowCount,
         width: this.width,
+        slabShift: this.slabShift,
         rows: this.rows,
         slabs: this.#slabs,
         insertions: this.#insertions,
@@ -472,7 +532,6 @@ export class AlignmentModel {
 function decodeAscii(bytes: Uint8Array, start: number, end: number): string {
   const len = end - start;
   if (len <= 0) return "";
-  // Chunked String.fromCharCode avoids call stack overflow on very long insertions
   if (len <= 8192) {
     let out = "";
     for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);

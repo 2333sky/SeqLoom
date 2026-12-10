@@ -93,6 +93,7 @@ async function loadAlignmentFromPath(
   filePath: string,
   format: Format | "auto",
   computeSha256: boolean,
+  blockIndex = 0,
 ): Promise<AlignmentModel> {
   let nodeStream: Readable;
   if (filePath === "-") {
@@ -111,11 +112,10 @@ async function loadAlignmentFromPath(
     }
   }
 
-  return parseAlignmentStream(toUint8Chunks(nodeStream), { format, computeSha256 });
+  return parseAlignmentStream(toUint8Chunks(nodeStream), { format, computeSha256, blockIndex });
 }
 
 function resolveRowArg(model: AlignmentModel, raw: string): number {
-  // Check exact rowId or unique name first, then numeric index
   const byString = model.resolveRow(raw);
   if (byString.status === "mapped") return byString.value;
   if (byString.status === "ambiguous") {
@@ -172,6 +172,7 @@ export async function runCli(argv: string[]): Promise<number> {
         allowPositionals: true,
         options: {
           format: { type: "string" },
+          block: { type: "string", default: "0" },
           sha256: { type: "boolean", default: false },
           json: { type: "boolean", default: false },
         },
@@ -179,7 +180,11 @@ export async function runCli(argv: string[]): Promise<number> {
       wantJson = Boolean(values.json);
       const file = positionals[0];
       if (!file) throw new SeqLoomError("INVALID_ARGUMENT", "Missing <file|-> argument for inspect");
-      const model = await loadAlignmentFromPath(file, parseFormatFlag(values.format), Boolean(values.sha256));
+      const blockIndex = Number.parseInt(values.block ?? "0", 10);
+      if (!Number.isInteger(blockIndex) || blockIndex < 0) {
+        throw new SeqLoomError("INVALID_ARGUMENT", "Invalid --block index");
+      }
+      const model = await loadAlignmentFromPath(file, parseFormatFlag(values.format), Boolean(values.sha256), blockIndex);
       const payload = {
         format: model.source.format,
         rowCount: model.rowCount,
@@ -188,7 +193,10 @@ export async function runCli(argv: string[]): Promise<number> {
         totalInsertions: model.totalInsertions,
         byteLength: model.source.byteLength,
         sha256: model.source.sha256 ?? null,
+        parsedSha256: model.source.parsedSha256,
+        blockIndex: model.source.blockIndex,
         chainLengths: model.source.chainLengths ?? null,
+        chainCardinality: model.source.chainCardinality ?? null,
         blockCount: model.source.blockCount ?? 1,
         embeddedTracks: model.embeddedTracks.map((t) => ({ id: t.id, label: t.label, kind: t.data.kind })),
         diagnostics: model.diagnostics,

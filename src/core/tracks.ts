@@ -1,12 +1,24 @@
 import type { AlignmentModel } from "./model.ts";
 import type { SeqLoomErrorCode } from "./errors.ts";
+import type { Projection } from "./projection.ts";
+
+export type TrackBindingMode = "model-local" | "source-bound" | "sequence-bound";
 
 export interface TrackBinding {
   readonly coordinate: "match" | "residue" | "insertion-boundary";
-  /** Required when coordinate === "residue". Accepts deterministic rowId (e.g. "r0"). */
+  /**
+   * Binding semantics (v0.3 P0 #2):
+   * - "model-local": ephemeral local track bound to current loaded model (default if no digest given).
+   * - "source-bound": requires verified alignment identity (sourceSha256 or parsedSha256).
+   * - "sequence-bound": requires verified biological sequenceSha256 (protein-ungapped@1); reusable across different MSAs containing the same biological sequence.
+   */
+  readonly mode?: TrackBindingMode;
+  /** Required when coordinate === "residue" unless sequenceSha256 uniquely resolves a row in sequence-bound mode. */
   readonly rowId?: string;
   readonly sourceSha256?: string;
+  readonly parsedSha256?: string;
   readonly sequenceSha256?: string;
+  readonly sequenceNormalization?: "protein-ungapped@1";
 }
 
 export interface TrackProvenance {
@@ -82,6 +94,61 @@ export interface TrackValidationResult {
   readonly resolvedRowIndex: number | null;
 }
 
+export interface ProjectedScalarMatchPoint {
+  readonly visibleCol: number;
+  readonly origCol: number;
+  readonly value: number;
+}
+
+export interface ProjectedScalarBoundaryPoint {
+  /** Insertion boundary in 0..width. */
+  readonly boundary: number;
+  readonly value: number;
+}
+
+export interface ProjectedIntervalSegment {
+  readonly startVisibleCol: number;
+  readonly endVisibleCol: number;
+  readonly origStartCol: number;
+  readonly origEndCol: number;
+  readonly category: string;
+  readonly label?: string;
+  readonly color?: string;
+}
+
+export interface ProjectedMarkerPoint {
+  readonly kind: "match" | "boundary";
+  /** For kind === "match": visibleCol index; for kind === "boundary": boundary 0..width. */
+  readonly visibleCol?: number;
+  readonly origCol?: number;
+  readonly boundary?: number;
+  readonly item: MarkerItem;
+}
+
+export interface UnmappedTrackRecord {
+  readonly reason: "insertion-local" | "filtered-out" | "row-not-found" | "gap";
+  readonly position: number;
+  readonly endPosition?: number;
+  readonly label?: string;
+}
+
+/**
+ * Shared Track Projection consumed identically by Canvas2D, SVG export, and Site Inspector (v0.3 P0 #3).
+ * Never conflates insertion boundary `b` with match column `b` and never silently drops unmapped records.
+ */
+export interface ProjectedTrack {
+  readonly trackId: string;
+  readonly kind: TrackData["kind"];
+  readonly coordinate: TrackBinding["coordinate"];
+  readonly display?: "bar" | "line" | "heatmap";
+  readonly domain: readonly [number, number] | null;
+  readonly scalarMatchPoints: readonly ProjectedScalarMatchPoint[];
+  readonly scalarBoundaryPoints: readonly ProjectedScalarBoundaryPoint[];
+  readonly intervalSegments: readonly ProjectedIntervalSegment[];
+  readonly markerPoints: readonly ProjectedMarkerPoint[];
+  readonly unmapped: readonly UnmappedTrackRecord[];
+}
+
 export function validateTrack(
   model: AlignmentModel,
   track: TrackSpec,
@@ -106,40 +173,77 @@ export function validateTrack(
     errors.push({ code: "INVALID_ARGUMENT", message: "Track provenance.source is required", path: "provenance.source" });
   }
 
-  // Verify source digest if declared on track
-  if (track.binding.sourceSha256 !== undefined) {
+  const binding = track.binding;
+  const mode: TrackBindingMode =
+    binding.mode ??
+    (binding.sequenceSha256
+      ? "sequence-bound"
+      : binding.sourceSha256 || binding.parsedSha256
+        ? "source-bound"
+        : "model-local");
+
+  // Enforce required digests for source-bound / sequence-bound modes
+  if (mode === "source-bound" && !binding.sourceSha256 && !binding.parsedSha256) {
+    errors.push({
+      code: "IDENTITY_MISMATCH",
+      message: "source-bound track must declare binding.sourceSha256 or binding.parsedSha256",
+      path: "binding",
+    });
+  }
+  if (mode === "sequence-bound" && !binding.sequenceSha256) {
+    errors.push({
+      code: "IDENTITY_MISMATCH",
+      message: "sequence-bound track must declare binding.sequenceSha256",
+      path: "binding.sequenceSha256",
+    });
+  }
+  if (
+    binding.sequenceNormalization !== undefined &&
+    binding.sequenceNormalization !== "protein-ungapped@1"
+  ) {
+    errors.push({
+      code: "INVALID_ARGUMENT",
+      message: `Unsupported sequenceNormalization: ${String(binding.sequenceNormalization)}`,
+      path: "binding.sequenceNormalization",
+    });
+  }
+
+  // Verify raw sourceSha256 if declared
+  if (binding.sourceSha256 !== undefined) {
     if (!model.source.sha256) {
       errors.push({
         code: "IDENTITY_MISMATCH",
-        message: "Track declares sourceSha256, but loaded model has no verified sha256 digest",
+        message: "Track declares sourceSha256, but loaded model has no verified raw sha256 digest",
         path: "binding.sourceSha256",
       });
-    } else if (track.binding.sourceSha256.toLowerCase() !== model.source.sha256.toLowerCase()) {
+    } else if (binding.sourceSha256.toLowerCase() !== model.source.sha256.toLowerCase()) {
       errors.push({
         code: "IDENTITY_MISMATCH",
-        message: `Track sourceSha256 (${track.binding.sourceSha256}) does not match model (${model.source.sha256})`,
+        message: `Track sourceSha256 (${binding.sourceSha256}) does not match model (${model.source.sha256})`,
         path: "binding.sourceSha256",
       });
     }
   }
 
-  // Resolve bound row if provided or required
-  let resolvedRowIndex: number | null = null;
-  if (track.binding.coordinate === "residue") {
-    if (!track.binding.rowId) {
+  // Verify parsedSha256 if declared
+  if (binding.parsedSha256 !== undefined) {
+    if (binding.parsedSha256.toLowerCase() !== model.source.parsedSha256.toLowerCase()) {
       errors.push({
-        code: "INVALID_ARGUMENT",
-        message: "Residue-coordinate track requires binding.rowId",
-        path: "binding.rowId",
+        code: "IDENTITY_MISMATCH",
+        message: `Track parsedSha256 (${binding.parsedSha256}) does not match model (${model.source.parsedSha256})`,
+        path: "binding.parsedSha256",
       });
     }
   }
-  if (track.binding.rowId !== undefined) {
-    const idx = model.findRowById(track.binding.rowId);
+
+  // Resolve bound row via rowId and/or canonical protein-ungapped@1 sequenceSha256
+  let resolvedRowIndex: number | null = null;
+  if (binding.rowId !== undefined) {
+    const idx = model.findRowById(binding.rowId);
     if (idx === null) {
       errors.push({
         code: "IDENTITY_MISMATCH",
-        message: `Bound rowId not found in alignment: ${track.binding.rowId}`,
+        message: `Bound rowId not found in alignment: ${binding.rowId}`,
         path: "binding.rowId",
       });
     } else {
@@ -147,7 +251,55 @@ export function validateTrack(
     }
   }
 
-  const coord = track.binding.coordinate;
+  if (binding.sequenceSha256 !== undefined) {
+    const expectedSeqSha = binding.sequenceSha256.toLowerCase();
+    if (resolvedRowIndex !== null) {
+      const actualSeqId = model.getRowSequenceIdentity(resolvedRowIndex);
+      if (actualSeqId.sha256 !== expectedSeqSha) {
+        errors.push({
+          code: "IDENTITY_MISMATCH",
+          message: `Track sequenceSha256 (${expectedSeqSha}) does not match row ${binding.rowId} (${actualSeqId.sha256}, protein-ungapped@1)`,
+          path: "binding.sequenceSha256",
+        });
+      }
+    } else {
+      // Cross-MSA reuse: locate row by exact biological sequenceSha256
+      const matches = model.findRowsBySequenceSha256(expectedSeqSha);
+      if (matches.length === 1) {
+        resolvedRowIndex = matches[0];
+      } else if (matches.length === 0) {
+        errors.push({
+          code: "IDENTITY_MISMATCH",
+          message: `No row in alignment matches binding.sequenceSha256 (${expectedSeqSha})`,
+          path: "binding.sequenceSha256",
+        });
+      } else {
+        errors.push({
+          code: "IDENTITY_MISMATCH",
+          message: `binding.sequenceSha256 (${expectedSeqSha}) matches ${matches.length} rows (${matches.map((r) => `r${r}`).join(", ")}); specify binding.rowId to disambiguate`,
+          path: "binding.sequenceSha256",
+        });
+      }
+    }
+  }
+
+  const coord = binding.coordinate;
+  if (coord === "residue" && resolvedRowIndex === null && errors.length === 0) {
+    errors.push({
+      code: "INVALID_ARGUMENT",
+      message: "Residue-coordinate track requires binding.rowId or a uniquely matching binding.sequenceSha256",
+      path: "binding.rowId",
+    });
+  }
+
+  // Reject unsupported coordinate x kind combinations explicitly (v0.3 P0 #3)
+  if (coord === "insertion-boundary" && track.data.kind === "interval") {
+    errors.push({
+      code: "INVALID_ARGUMENT",
+      message: "Unsupported track combination: coordinate 'insertion-boundary' cannot use data.kind 'interval'",
+      path: "data.kind",
+    });
+  }
   if (coord === "insertion-boundary" && model.source.format !== "a3m") {
     warnings.push({
       code: "INVALID_ARGUMENT",
@@ -156,7 +308,6 @@ export function validateTrack(
     });
   }
 
-  // Determine valid position bounds for the track's coordinate space
   const minPos = coord === "insertion-boundary" ? 0 : 1;
   const maxPos =
     coord === "match" || coord === "insertion-boundary"
@@ -177,19 +328,29 @@ export function validateTrack(
     return true;
   };
 
+  let warnedUnverifiableWt = false;
   const checkWtResidue = (pos: number, residue: string | undefined, path: string): void => {
     if (residue === undefined) return;
     const expected = residue.toUpperCase();
     if (coord === "match") {
-      if (resolvedRowIndex !== null) {
-        const actual = model.at(resolvedRowIndex, pos);
-        if (actual !== expected) {
-          errors.push({
+      if (resolvedRowIndex === null) {
+        if (!warnedUnverifiableWt) {
+          warnedUnverifiableWt = true;
+          warnings.push({
             code: "IDENTITY_MISMATCH",
-            message: `WT residue mismatch at row ${track.binding.rowId} match column ${pos}: expected '${expected}', found '${actual}'`,
+            message: "WT residue declared on match-coordinate track without bound rowId/sequenceSha256; WT identity is unverifiable",
             path,
           });
         }
+        return;
+      }
+      const actual = model.at(resolvedRowIndex, pos);
+      if (actual !== expected) {
+        errors.push({
+          code: "IDENTITY_MISMATCH",
+          message: `WT residue mismatch at row r${resolvedRowIndex} match column ${pos}: expected '${expected}', found '${actual}'`,
+          path,
+        });
       }
     } else if (coord === "residue" && resolvedRowIndex !== null) {
       const local = model.resolveResidueToLocal(resolvedRowIndex, pos);
@@ -211,14 +372,13 @@ export function validateTrack(
       if (actual !== expected) {
         errors.push({
           code: "IDENTITY_MISMATCH",
-          message: `WT residue mismatch at row ${track.binding.rowId} residue ${pos}: expected '${expected}', found '${actual}'`,
+          message: `WT residue mismatch at row r${resolvedRowIndex} residue ${pos}: expected '${expected}', found '${actual}'`,
           path,
         });
       }
     }
   };
 
-  // Data-kind-specific checks
   const data = track.data;
   if (data.kind === "scalar") {
     if (!data.values && !data.points) {
@@ -326,8 +486,264 @@ export function validateTrack(
 }
 
 /**
- * Helper to project a validated scalar track into a 1-based match-column array (length = model.width, index = col - 1).
- * Entries that fall inside A3M insertions are counted in `unmappedInsertionCount` instead of silently overwriting match columns.
+ * Resolves the 0-based row index bound to a track (via rowId or unique sequenceSha256).
+ */
+export function resolveTrackRowIndex(model: AlignmentModel, track: TrackSpec): number | null {
+  if (track.binding.rowId !== undefined) {
+    return model.findRowById(track.binding.rowId);
+  }
+  if (track.binding.sequenceSha256 !== undefined) {
+    const matches = model.findRowsBySequenceSha256(track.binding.sequenceSha256);
+    return matches.length === 1 ? matches[0] : null;
+  }
+  return null;
+}
+
+/**
+ * Unified Core Track Projection (v0.3 P0 #3) shared by Canvas2D, SVG export, and Site Inspector.
+ * - Handles `match`, `residue`, and `insertion-boundary` coordinate spaces cleanly.
+ * - Properly projects residue intervals even when endpoints lie inside A3M insertions or filtered-out columns.
+ * - Preserves unmapped insertion-local / filtered-out records in `unmapped` diagnostics.
+ */
+export function projectTrack(
+  model: AlignmentModel,
+  projection: Projection,
+  track: TrackSpec,
+): ProjectedTrack {
+  const coord = track.binding.coordinate;
+  const rowIdx = coord === "residue" ? resolveTrackRowIndex(model, track) : null;
+
+  const scalarMatchPoints: ProjectedScalarMatchPoint[] = [];
+  const scalarBoundaryPoints: ProjectedScalarBoundaryPoint[] = [];
+  const intervalSegments: ProjectedIntervalSegment[] = [];
+  const markerPoints: ProjectedMarkerPoint[] = [];
+  const unmapped: UnmappedTrackRecord[] = [];
+  let domain: readonly [number, number] | null = null;
+
+  if (track.data.kind === "scalar") {
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    const recordRange = (v: number): void => {
+      if (v < minVal) minVal = v;
+      if (v > maxVal) maxVal = v;
+    };
+
+    if (coord === "insertion-boundary") {
+      if (track.data.values) {
+        const len = Math.min(model.width + 1, track.data.values.length);
+        for (let b = 0; b < len; b++) {
+          const v = track.data.values[b];
+          if (v === null || !Number.isFinite(v)) continue;
+          recordRange(v);
+          scalarBoundaryPoints.push({ boundary: b, value: v });
+        }
+      } else if (track.data.points) {
+        for (const pt of track.data.points) {
+          if (pt.position < 0 || pt.position > model.width || !Number.isFinite(pt.value)) continue;
+          recordRange(pt.value);
+          scalarBoundaryPoints.push({ boundary: pt.position, value: pt.value });
+        }
+      }
+    } else if (coord === "match") {
+      const addMatch = (col: number, v: number): void => {
+        recordRange(v);
+        const vc = projection.colToVisible[col];
+        if (vc !== undefined && vc >= 0) {
+          scalarMatchPoints.push({ visibleCol: vc, origCol: col, value: v });
+        } else {
+          unmapped.push({ reason: "filtered-out", position: col });
+        }
+      };
+      if (track.data.values) {
+        const len = Math.min(model.width, track.data.values.length);
+        for (let i = 0; i < len; i++) {
+          const v = track.data.values[i];
+          if (v !== null && Number.isFinite(v)) addMatch(i + 1, v);
+        }
+      } else if (track.data.points) {
+        for (const pt of track.data.points) {
+          if (pt.position >= 1 && pt.position <= model.width && Number.isFinite(pt.value)) {
+            addMatch(pt.position, pt.value);
+          }
+        }
+      }
+    } else if (coord === "residue") {
+      const addResidue = (resPos: number, v: number): void => {
+        if (rowIdx === null) {
+          unmapped.push({ reason: "row-not-found", position: resPos });
+          return;
+        }
+        recordRange(v);
+        const local = model.resolveResidueToLocal(rowIdx, resPos);
+        if (local.status !== "mapped") {
+          unmapped.push({ reason: "gap", position: resPos });
+          return;
+        }
+        if (local.value.kind === "insertion") {
+          unmapped.push({ reason: "insertion-local", position: resPos });
+          return;
+        }
+        const col = local.value.column;
+        const vc = projection.colToVisible[col];
+        if (vc !== undefined && vc >= 0) {
+          scalarMatchPoints.push({ visibleCol: vc, origCol: col, value: v });
+        } else {
+          unmapped.push({ reason: "filtered-out", position: resPos });
+        }
+      };
+      if (track.data.values) {
+        for (let i = 0; i < track.data.values.length; i++) {
+          const v = track.data.values[i];
+          if (v !== null && Number.isFinite(v)) addResidue(i + 1, v);
+        }
+      } else if (track.data.points) {
+        for (const pt of track.data.points) {
+          if (Number.isFinite(pt.value)) addResidue(pt.position, pt.value);
+        }
+      }
+    }
+
+    if (track.data.domain) {
+      domain = track.data.domain;
+    } else if (Number.isFinite(minVal) && Number.isFinite(maxVal)) {
+      domain = minVal === maxVal ? [minVal - 1, maxVal + 1] : [minVal, maxVal];
+    }
+  } else if (track.data.kind === "interval") {
+    for (const span of track.data.spans) {
+      let matchStart = span.start;
+      let matchEnd = span.end;
+
+      if (coord === "residue") {
+        if (rowIdx === null) {
+          unmapped.push({ reason: "row-not-found", position: span.start, endPosition: span.end, label: span.label });
+          continue;
+        }
+        const s = model.resolveResidueToLocal(rowIdx, span.start);
+        const e = model.resolveResidueToLocal(rowIdx, span.end);
+        if (s.status !== "mapped" || e.status !== "mapped") {
+          unmapped.push({ reason: "gap", position: span.start, endPosition: span.end, label: span.label });
+          continue;
+        }
+        // First match column >= span.start (if start is in insertion after col k, first interior match col is k + 1)
+        matchStart = s.value.kind === "match" ? s.value.column : s.value.afterMatchColumn + 1;
+        // Last match column <= span.end (if end is in insertion after col k, last interior match col is k)
+        matchEnd = e.value.kind === "match" ? e.value.column : e.value.afterMatchColumn;
+
+        if (matchStart > matchEnd) {
+          // Entire interval lies strictly inside a single insertion segment
+          unmapped.push({
+            reason: "insertion-local",
+            position: span.start,
+            endPosition: span.end,
+            label: span.label,
+          });
+          continue;
+        }
+      }
+
+      // Emit contiguous visible match segments even when endpoints are filtered out by non-contiguous column selection!
+      let segStartVc = -1;
+      let segStartOrig = -1;
+      let prevVc = -1;
+      let prevOrig = -1;
+      let emittedAny = false;
+
+      for (let col = Math.max(1, matchStart); col <= Math.min(model.width, matchEnd); col++) {
+        const vc = projection.colToVisible[col];
+        if (vc !== undefined && vc >= 0) {
+          if (segStartVc === -1) {
+            segStartVc = vc;
+            segStartOrig = col;
+          } else if (col !== prevOrig + 1 || vc !== prevVc + 1) {
+            // Break in original or visible columns -> flush previous segment and start a new one
+            intervalSegments.push({
+              startVisibleCol: segStartVc,
+              endVisibleCol: prevVc,
+              origStartCol: segStartOrig,
+              origEndCol: prevOrig,
+              category: span.category,
+              label: span.label,
+              color: span.color,
+            });
+            emittedAny = true;
+            segStartVc = vc;
+            segStartOrig = col;
+          }
+          prevVc = vc;
+          prevOrig = col;
+        }
+      }
+      if (segStartVc !== -1) {
+        intervalSegments.push({
+          startVisibleCol: segStartVc,
+          endVisibleCol: prevVc,
+          origStartCol: segStartOrig,
+          origEndCol: prevOrig,
+          category: span.category,
+          label: span.label,
+          color: span.color,
+        });
+        emittedAny = true;
+      }
+      if (!emittedAny) {
+        unmapped.push({
+          reason: "filtered-out",
+          position: span.start,
+          endPosition: span.end,
+          label: span.label,
+        });
+      }
+    }
+  } else if (track.data.kind === "marker") {
+    for (const item of track.data.items) {
+      if (coord === "insertion-boundary") {
+        if (item.position >= 0 && item.position <= model.width) {
+          markerPoints.push({ kind: "boundary", boundary: item.position, item });
+        }
+        continue;
+      }
+      let col = item.position;
+      if (coord === "residue") {
+        if (rowIdx === null) {
+          unmapped.push({ reason: "row-not-found", position: item.position, label: item.label });
+          continue;
+        }
+        const local = model.resolveResidueToLocal(rowIdx, item.position);
+        if (local.status !== "mapped") {
+          unmapped.push({ reason: "gap", position: item.position, label: item.label });
+          continue;
+        }
+        if (local.value.kind === "insertion") {
+          unmapped.push({ reason: "insertion-local", position: item.position, label: item.label });
+          continue;
+        }
+        col = local.value.column;
+      }
+      const vc = projection.colToVisible[col];
+      if (vc !== undefined && vc >= 0) {
+        markerPoints.push({ kind: "match", visibleCol: vc, origCol: col, item });
+      } else {
+        unmapped.push({ reason: "filtered-out", position: item.position, label: item.label });
+      }
+    }
+  }
+
+  return {
+    trackId: track.id,
+    kind: track.data.kind,
+    coordinate: coord,
+    display: track.data.kind === "scalar" ? (track.data.display ?? "bar") : undefined,
+    domain,
+    scalarMatchPoints,
+    scalarBoundaryPoints,
+    intervalSegments,
+    markerPoints,
+    unmapped,
+  };
+}
+
+/**
+ * Convenience helper for scalar match-column array extraction (backwards compatible).
  */
 export function resolveScalarTrackToMatchColumns(
   model: AlignmentModel,
@@ -335,43 +751,23 @@ export function resolveScalarTrackToMatchColumns(
 ): { values: (number | null)[]; unmappedInsertionCount: number } {
   const out: (number | null)[] = new Array(model.width).fill(null);
   let unmappedInsertionCount = 0;
-  if (track.data.kind !== "scalar") return { values: out, unmappedInsertionCount };
-
-  const coord = track.binding.coordinate;
-  if (coord === "match") {
-    if (track.data.values) {
-      for (let i = 0; i < Math.min(model.width, track.data.values.length); i++) {
-        const v = track.data.values[i];
-        out[i] = v === null || !Number.isFinite(v) ? null : v;
-      }
-    } else if (track.data.points) {
-      for (const pt of track.data.points) {
-        if (pt.position >= 1 && pt.position <= model.width) out[pt.position - 1] = pt.value;
-      }
-    }
+  if (track.data.kind !== "scalar" || track.binding.coordinate === "insertion-boundary") {
     return { values: out, unmappedInsertionCount };
   }
-
-  if (coord === "residue" && track.binding.rowId) {
-    const rowIdx = model.findRowById(track.binding.rowId);
-    if (rowIdx === null) return { values: out, unmappedInsertionCount };
-    const place = (resPos: number, val: number | null): void => {
-      if (val === null || !Number.isFinite(val)) return;
-      const local = model.resolveResidueToLocal(rowIdx, resPos);
-      if (local.status === "mapped") {
-        if (local.value.kind === "match") {
-          out[local.value.column - 1] = val;
-        } else {
-          unmappedInsertionCount++;
-        }
-      }
-    };
-    if (track.data.values) {
-      for (let i = 0; i < track.data.values.length; i++) place(i + 1, track.data.values[i]);
-    } else if (track.data.points) {
-      for (const pt of track.data.points) place(pt.position, pt.value);
-    }
+  const identityColToVis = new Int32Array(model.width + 1);
+  for (let c = 1; c <= model.width; c++) identityColToVis[c] = c - 1;
+  const dummyProj: Projection = {
+    visibleRows: new Uint32Array(0),
+    visibleCols: new Uint32Array(0),
+    colToVisible: identityColToVis,
+    columnBreaks: [],
+  };
+  const projected = projectTrack(model, dummyProj, track);
+  for (const pt of projected.scalarMatchPoints) {
+    out[pt.origCol - 1] = pt.value;
   }
-
+  for (const u of projected.unmapped) {
+    if (u.reason === "insertion-local") unmappedInsertionCount++;
+  }
   return { values: out, unmappedInsertionCount };
 }

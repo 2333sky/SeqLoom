@@ -7,6 +7,7 @@ import { MatrixCanvasRenderer } from "../renderer/matrix-canvas.ts";
 import { MinimapCanvasRenderer, minimapPointToScroll } from "../renderer/minimap-canvas.ts";
 import { OverlayCanvasRenderer } from "../renderer/overlay-canvas.ts";
 import { TracksCanvasRenderer, type TrackBandRenderSpec } from "../renderer/tracks-canvas.ts";
+import type { WorkerPortLike } from "../worker/protocol.ts";
 import { ViewerController } from "./controller.ts";
 import { resolveI18n, type I18nDictionary } from "./i18n.ts";
 import type {
@@ -26,6 +27,7 @@ export interface SeqLoomViewerInstance {
   readonly root: HTMLElement;
   dispatch(action: ViewerAction): void | Promise<unknown>;
   subscribe(listener: ViewerListener): () => void;
+  setThemeTokens(tokens: ThemeTokens): void;
   exportState(): ViewStateV1;
   restoreState(snapshot: ViewStateV1): StateRestoreReport;
   exportSvg(overrides?: Partial<FigureSpec>): SvgExportResult;
@@ -326,7 +328,47 @@ export function createViewer(
     tracks: options.features?.tracks ?? true,
   };
 
+  // Resolve real Web Worker (P0 #4): supports injected port/factory, embedded offline Studio blob worker,
+  // module worker, or explicit "none" / CSP fallback (controller.workerActive reflects truth).
+  let workerPort: WorkerPortLike | null = null;
+  let ownsWorker = true;
+  let workerBlobUrl: string | null = null;
+
+  if (options.worker === "none") {
+    workerPort = null;
+  } else if (typeof options.worker === "function") {
+    workerPort = options.worker();
+    ownsWorker = true;
+  } else if (options.worker !== undefined) {
+    workerPort = options.worker;
+    ownsWorker = false;
+  } else if (typeof Worker !== "undefined") {
+    const embeddedSrc = (globalThis as unknown as { __SEQLOOM_WORKER_SRC__?: string }).__SEQLOOM_WORKER_SRC__;
+    if (typeof embeddedSrc === "string" && embeddedSrc.length > 0 && typeof Blob !== "undefined") {
+      try {
+        workerBlobUrl = URL.createObjectURL(new Blob([embeddedSrc], { type: "text/javascript" }));
+        workerPort = new Worker(workerBlobUrl) as unknown as WorkerPortLike;
+        ownsWorker = true;
+      } catch {
+        if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl);
+        workerBlobUrl = null;
+        workerPort = null;
+      }
+    } else {
+      try {
+        workerPort = new Worker(new URL("../worker/entry.js", import.meta.url), {
+          type: "module",
+        }) as unknown as WorkerPortLike;
+        ownsWorker = true;
+      } catch {
+        workerPort = null;
+      }
+    }
+  }
+
   const controller = new ViewerController({
+    workerPort,
+    ownsWorker,
     presentation: options.presentation ?? "auto",
     theme: options.theme ?? "light",
     palette: options.palette ?? "clustal",
@@ -1071,11 +1113,16 @@ export function createViewer(
   // Initial sync & optional immediate load
   syncLayoutChrome();
   if (options.source !== undefined) {
-    void controller.load(options.source, { format: options.format ?? "auto" }).then(() => {
-      if (options.tracks) {
-        for (const t of options.tracks) controller.dispatch({ type: "track.add", track: t });
-      }
-    });
+    void controller
+      .load(options.source, { format: options.format ?? "auto" })
+      .then(() => {
+        if (options.tracks) {
+          for (const t of options.tracks) controller.dispatch({ type: "track.add", track: t });
+        }
+      })
+      .catch(() => {
+        // Error banner & subscribers are notified by controller's "error" event
+      });
   }
 
   return {
@@ -1083,6 +1130,7 @@ export function createViewer(
     root,
     dispatch: (action) => controller.dispatch(action),
     subscribe: (listener) => controller.subscribe(listener),
+    setThemeTokens: (tokens) => applyThemeTokens(root, tokens),
     exportState: () => controller.exportState(),
     restoreState: (snapshot) => controller.restoreState(snapshot),
     exportSvg: (overrides) => controller.exportSvg(overrides),
@@ -1095,6 +1143,10 @@ export function createViewer(
       matrixRenderer.dispose();
       minimapRenderer.dispose();
       controller.dispose();
+      if (workerBlobUrl) {
+        URL.revokeObjectURL(workerBlobUrl);
+        workerBlobUrl = null;
+      }
       root.remove();
       styleEl.remove();
     },

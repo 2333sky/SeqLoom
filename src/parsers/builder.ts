@@ -2,13 +2,12 @@ import { isResidueCode } from "../core/alphabet.ts";
 import { SeqLoomError, type Diagnostic } from "../core/errors.ts";
 import {
   AlignmentModel,
-  SLAB_MASK,
-  SLAB_ROWS,
-  SLAB_SHIFT,
+  chooseSlabShift,
   type Format,
   type InsertionStore,
   type RowMeta,
 } from "../core/model.ts";
+import { Sha256 } from "../core/sha256.ts";
 import type { TrackSpec } from "../core/tracks.ts";
 import type { DuplicateNamePolicy, ParseLimits } from "./limits.ts";
 
@@ -19,8 +18,9 @@ export interface RawInsertionInput {
 
 /**
  * Single-pass Row-Slab + CSR TypedArray builder.
- * Allocates fixed 1024-row Uint8Array slabs as rows arrive — zero matrix reallocations,
- * works identically for sync strings, local files, gzip streams, and stdin pipes.
+ * Dynamically selects power-of-2 slab rows via `chooseSlabShift(width)` (~2 MiB cap per slab)
+ * so shallow-wide alignments (e.g. 1 x 100,000) never waste 98 MiB, while deep alignments
+ * keep full 1,024-row slabs and O(1) bitshift indexing.
  */
 export class AlignmentBuilder {
   readonly #format: Format;
@@ -28,6 +28,9 @@ export class AlignmentBuilder {
   readonly #duplicatePolicy: DuplicateNamePolicy;
 
   #width = 0;
+  #slabShift = 10;
+  #slabRows = 1024;
+  #slabMask = 1023;
   #rowCount = 0;
   #slabs: Uint8Array[] = [];
   #rows: RowMeta[] = [];
@@ -46,7 +49,9 @@ export class AlignmentBuilder {
 
   #byteLength = 0;
   #sha256?: string;
+  #blockIndex = 0;
   #chainLengths?: readonly number[];
+  #chainCardinality?: readonly number[];
   #blockCount?: number;
 
   constructor(format: Format, limits: ParseLimits, duplicatePolicy: DuplicateNamePolicy = "allow") {
@@ -68,12 +73,16 @@ export class AlignmentBuilder {
   setSourceInfo(info: {
     byteLength?: number;
     sha256?: string;
+    blockIndex?: number;
     chainLengths?: readonly number[];
+    chainCardinality?: readonly number[];
     blockCount?: number;
   }): void {
     if (info.byteLength !== undefined) this.#byteLength = info.byteLength;
     if (info.sha256 !== undefined) this.#sha256 = info.sha256;
+    if (info.blockIndex !== undefined) this.#blockIndex = info.blockIndex;
     if (info.chainLengths !== undefined) this.#chainLengths = info.chainLengths;
+    if (info.chainCardinality !== undefined) this.#chainCardinality = info.chainCardinality;
     if (info.blockCount !== undefined) this.#blockCount = info.blockCount;
   }
 
@@ -116,10 +125,6 @@ export class AlignmentBuilder {
     this.#seqBytes = next;
   }
 
-  /**
-   * Appends one validated row into the current Row-Slab and CSR insertion store.
-   * `matchCodes` must contain valid alphabet codes (0..27) of exact match width.
-   */
   addRow(
     name: string,
     description: string,
@@ -153,7 +158,10 @@ export class AlignmentBuilder {
           { width: rowWidth, maxWidth: this.#limits.maxWidth },
         );
       }
-      if (!Number.isSafeInteger(SLAB_ROWS * rowWidth)) {
+      this.#slabShift = chooseSlabShift(rowWidth);
+      this.#slabRows = 1 << this.#slabShift;
+      this.#slabMask = this.#slabRows - 1;
+      if (!Number.isSafeInteger(this.#slabRows * rowWidth)) {
         throw new SeqLoomError("LIMIT_EXCEEDED", "Slab byte allocation overflows safe integer");
       }
       this.#width = rowWidth;
@@ -182,21 +190,19 @@ export class AlignmentBuilder {
       );
     }
 
-    const slabIndex = this.#rowCount >> SLAB_SHIFT;
-    const rowInSlab = this.#rowCount & SLAB_MASK;
+    const slabIndex = this.#rowCount >> this.#slabShift;
+    const rowInSlab = this.#rowCount & this.#slabMask;
     if (slabIndex >= this.#slabs.length) {
-      this.#slabs.push(new Uint8Array(SLAB_ROWS * this.#width));
+      this.#slabs.push(new Uint8Array(this.#slabRows * this.#width));
     }
     const slab = this.#slabs[slabIndex];
     slab.set(matchCodes, rowInSlab * this.#width);
 
-    // Count biological residues from match columns
     let residueLength = 0;
     for (let c = 0; c < this.#width; c++) {
       if (isResidueCode(matchCodes[c])) residueLength++;
     }
 
-    // Append CSR insertions (if any)
     if (insertions && insertions.length > 0) {
       if (this.#format !== "a3m") {
         throw new SeqLoomError("PARSE_ERROR", `Insertions are only permitted for A3M format, got ${this.#format}`);
@@ -265,8 +271,8 @@ export class AlignmentBuilder {
       });
     }
 
-    // Trim the final slab so small alignments do not retain an oversized 1024-row buffer
-    const lastRows = this.#rowCount & SLAB_MASK;
+    // Trim the final slab to exact row count so shallow alignments never retain padding
+    const lastRows = this.#rowCount & this.#slabMask;
     if (lastRows > 0 && this.#slabs.length > 0) {
       const lastIdx = this.#slabs.length - 1;
       const trimmedLen = lastRows * this.#width;
@@ -275,7 +281,6 @@ export class AlignmentBuilder {
       }
     }
 
-    // Trim CSR buffers to exact size for minimal memory and clean Transferable buffers
     const insertions: InsertionStore = {
       rowPtr: this.#rowPtr.slice(0, this.#rowCount + 1),
       afterCol: this.#afterCol.slice(0, this.#insCount),
@@ -284,16 +289,32 @@ export class AlignmentBuilder {
       totalInsertions: this.#insCount,
     };
 
+    // Always compute deterministic ParsedAlignmentIdentity SHA-256 over parsed semantics
+    const hasher = new Sha256();
+    hasher.updateString(
+      `seqloom-parsed@1|${this.#format}|b${this.#blockIndex}|${this.#rowCount}x${this.#width}|ins${this.#insCount}|`,
+    );
+    for (const slab of this.#slabs) hasher.update(slab);
+    hasher.update(new Uint8Array(insertions.rowPtr.buffer, insertions.rowPtr.byteOffset, insertions.rowPtr.byteLength));
+    hasher.update(new Uint8Array(insertions.afterCol.buffer, insertions.afterCol.byteOffset, insertions.afterCol.byteLength));
+    hasher.update(new Uint8Array(insertions.strOffset.buffer, insertions.strOffset.byteOffset, insertions.strOffset.byteLength));
+    hasher.update(insertions.seqBytes);
+    const parsedSha256 = hasher.digestHex();
+
     return new AlignmentModel({
       source: {
         format: this.#format,
         sha256: this.#sha256,
+        parsedSha256,
+        blockIndex: this.#blockIndex,
         byteLength: this.#byteLength,
         chainLengths: this.#chainLengths,
+        chainCardinality: this.#chainCardinality,
         blockCount: this.#blockCount,
       },
       rowCount: this.#rowCount,
       width: this.#width,
+      slabShift: this.#slabShift,
       rows: this.#rows,
       slabs: this.#slabs,
       insertions,

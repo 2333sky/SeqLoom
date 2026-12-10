@@ -2,7 +2,7 @@ import { CODE_GAP, LOG2_20, codeToChar } from "../core/alphabet.ts";
 import { SeqLoomError } from "../core/errors.ts";
 import type { AlignmentModel } from "../core/model.ts";
 import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
-import { buildProjection } from "../core/projection.ts";
+import { buildProjection, type Projection } from "../core/projection.ts";
 import {
   allInsertionStatistics,
   columnStatistics,
@@ -10,7 +10,7 @@ import {
   type LogoHeightMode,
 } from "../core/statistics.ts";
 import {
-  resolveScalarTrackToMatchColumns,
+  projectTrack,
   validateTrack,
   type TrackSpec,
 } from "../core/tracks.ts";
@@ -390,7 +390,7 @@ export function renderFigureSvg(
     } else {
       const ext = trackMap.get(band.id);
       if (ext) {
-        renderExternalTrackBand(parts, model, ext, projection.visibleCols, colX, band.y, band.h, cellW, matrixX, matrixRightX, theme);
+        renderExternalTrackBand(parts, model, projection, ext, colX, band.y, band.h, cellW, matrixX, matrixRightX, theme, warnings);
       }
     }
   }
@@ -491,8 +491,8 @@ export function renderFigureSvg(
 function renderExternalTrackBand(
   parts: string[],
   model: AlignmentModel,
+  projection: Projection,
   track: TrackSpec,
-  visibleCols: Uint32Array,
   colX: Float64Array,
   y: number,
   h: number,
@@ -500,37 +500,47 @@ function renderExternalTrackBand(
   matrixX: number,
   matrixRightX: number,
   theme: ThemeColors,
+  warnings: string[],
 ): void {
   parts.push(
     `<rect x="${matrixX}" y="${y}" width="${matrixRightX - matrixX}" height="${h}" fill="${theme.trackBg}" stroke="${theme.border}" stroke-width="0.5"/>`,
   );
 
-  if (track.data.kind === "scalar") {
-    const { values } = resolveScalarTrackToMatchColumns(model, track);
-    let minVal = track.data.domain ? track.data.domain[0] : Infinity;
-    let maxVal = track.data.domain ? track.data.domain[1] : -Infinity;
-    if (!track.data.domain) {
-      for (const v of values) {
-        if (v !== null) {
-          if (v < minVal) minVal = v;
-          if (v > maxVal) maxVal = v;
-        }
-      }
-      if (!Number.isFinite(minVal) || !Number.isFinite(maxVal)) return;
-      if (minVal === maxVal) {
-        minVal -= 1;
-        maxVal += 1;
-      }
+  const projected = projectTrack(model, projection, track);
+  if (projected.unmapped.length > 0) {
+    warnings.push(
+      `Track '${track.id}' has ${projected.unmapped.length} unmapped record(s) (insertion-local or filtered-out).`,
+    );
+  }
+
+  const boundaryToX = (boundary: number): number | null => {
+    if (boundary === 0) {
+      const vc = projection.colToVisible[1];
+      return vc !== undefined && vc >= 0 ? colX[vc] : null;
     }
+    const vc = projection.colToVisible[boundary];
+    return vc !== undefined && vc >= 0 ? colX[vc] + cellW : null;
+  };
+
+  if (projected.kind === "scalar" && projected.domain) {
+    const [minVal, maxVal] = projected.domain;
     const span = maxVal - minVal;
-    const mode = track.data.display ?? "bar";
-    if (mode === "line") {
+
+    if (projected.coordinate === "insertion-boundary") {
+      for (const pt of projected.scalarBoundaryPoints) {
+        const bx = boundaryToX(pt.boundary);
+        if (bx === null) continue;
+        const norm = Math.max(0, Math.min(1, (pt.value - minVal) / span));
+        const barH = Math.max(1, norm * (h - 2));
+        parts.push(
+          `<rect x="${(bx - 1.5).toFixed(2)}" y="${(y + h - 1 - barH).toFixed(2)}" width="3" height="${barH.toFixed(2)}" fill="#ea580c"/>`,
+        );
+      }
+    } else if (projected.display === "line") {
       const pts: string[] = [];
-      for (let vi = 0; vi < visibleCols.length; vi++) {
-        const v = values[visibleCols[vi] - 1];
-        if (v === null) continue;
-        const norm = Math.max(0, Math.min(1, (v - minVal) / span));
-        const px = colX[vi] + cellW / 2;
+      for (const pt of projected.scalarMatchPoints) {
+        const norm = Math.max(0, Math.min(1, (pt.value - minVal) / span));
+        const px = colX[pt.visibleCol] + cellW / 2;
         const py = y + h - 2 - norm * (h - 4);
         pts.push(`${px.toFixed(2)},${py.toFixed(2)}`);
       }
@@ -538,83 +548,47 @@ function renderExternalTrackBand(
         parts.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${theme.accent}" stroke-width="1.5"/>`);
       }
     } else {
-      for (let vi = 0; vi < visibleCols.length; vi++) {
-        const v = values[visibleCols[vi] - 1];
-        if (v === null) continue;
-        const norm = Math.max(0, Math.min(1, (v - minVal) / span));
+      for (const pt of projected.scalarMatchPoints) {
+        const norm = Math.max(0, Math.min(1, (pt.value - minVal) / span));
         const barH = Math.max(0.5, norm * (h - 2));
         parts.push(
-          `<rect x="${(colX[vi] + 0.5).toFixed(2)}" y="${(y + h - 1 - barH).toFixed(2)}" width="${(cellW - 1).toFixed(2)}" height="${barH.toFixed(2)}" fill="${theme.accent}"/>`,
+          `<rect x="${(colX[pt.visibleCol] + 0.5).toFixed(2)}" y="${(y + h - 1 - barH).toFixed(2)}" width="${(cellW - 1).toFixed(2)}" height="${barH.toFixed(2)}" fill="${theme.accent}"/>`,
         );
       }
     }
-  } else if (track.data.kind === "interval") {
-    // Build fast match-column -> visible index lookup
-    const colToVi = new Map<number, number>();
-    for (let vi = 0; vi < visibleCols.length; vi++) colToVi.set(visibleCols[vi], vi);
-
-    const rowIdx = track.binding.coordinate === "residue" && track.binding.rowId
-      ? model.findRowById(track.binding.rowId)
-      : null;
-
-    for (const span of track.data.spans) {
-      let matchStart = span.start;
-      let matchEnd = span.end;
-      if (track.binding.coordinate === "residue" && rowIdx !== null) {
-        const s = model.resolveResidueToLocal(rowIdx, span.start);
-        const e = model.resolveResidueToLocal(rowIdx, span.end);
-        if (s.status !== "mapped" || e.status !== "mapped") continue;
-        matchStart = s.value.kind === "match" ? s.value.column : s.value.afterMatchColumn + 1;
-        matchEnd = e.value.kind === "match" ? e.value.column : e.value.afterMatchColumn;
-      }
-      // Draw contiguous visible segments of this interval
-      let segStartVi = -1;
-      for (let c = matchStart; c <= matchEnd; c++) {
-        const vi = colToVi.get(c);
-        if (vi !== undefined) {
-          if (segStartVi === -1) segStartVi = vi;
-          const nextVi = colToVi.get(c + 1);
-          const endsSeg = c === matchEnd || nextVi === undefined || nextVi !== vi + 1;
-          if (endsSeg) {
-            const sx = colX[segStartVi];
-            const sw = colX[vi] + cellW - sx;
-            const fill = sanitizeColor(span.color, "#6366f1");
-            parts.push(
-              `<rect x="${sx.toFixed(2)}" y="${(y + 2).toFixed(2)}" width="${sw.toFixed(2)}" height="${(h - 4).toFixed(2)}" rx="2" fill="${fill}"/>`,
-            );
-            if (span.label && sw >= 24) {
-              parts.push(
-                `<text x="${(sx + sw / 2).toFixed(2)}" y="${(y + h / 2 + 3).toFixed(2)}" text-anchor="middle" style="font-size:9px;fill:#ffffff;font-weight:600">${escapeXml(truncateLabel(span.label, Math.floor(sw / 6)))}</text>`,
-              );
-            }
-            segStartVi = -1;
-          }
-        }
+  } else if (projected.kind === "interval") {
+    for (const seg of projected.intervalSegments) {
+      const sx = colX[seg.startVisibleCol];
+      const sw = colX[seg.endVisibleCol] + cellW - sx;
+      const fill = sanitizeColor(seg.color, "#6366f1");
+      parts.push(
+        `<rect x="${sx.toFixed(2)}" y="${(y + 2).toFixed(2)}" width="${sw.toFixed(2)}" height="${(h - 4).toFixed(2)}" rx="2" fill="${fill}"/>`,
+      );
+      if (seg.label && sw >= 24) {
+        parts.push(
+          `<text x="${(sx + sw / 2).toFixed(2)}" y="${(y + h / 2 + 3).toFixed(2)}" text-anchor="middle" style="font-size:9px;fill:#ffffff;font-weight:600">${escapeXml(truncateLabel(seg.label, Math.floor(sw / 6)))}</text>`,
+        );
       }
     }
-  } else if (track.data.kind === "marker") {
-    const colToVi = new Map<number, number>();
-    for (let vi = 0; vi < visibleCols.length; vi++) colToVi.set(visibleCols[vi], vi);
-    const rowIdx = track.binding.coordinate === "residue" && track.binding.rowId
-      ? model.findRowById(track.binding.rowId)
-      : null;
-
-    // Group markers by match column so multi-mutation sites stack cleanly without losing records
-    const byCol = new Map<number, number>();
-    for (const item of track.data.items) {
-      let col = item.position;
-      if (track.binding.coordinate === "residue" && rowIdx !== null) {
-        const local = model.resolveResidueToLocal(rowIdx, item.position);
-        if (local.status !== "mapped" || local.value.kind !== "match") continue;
-        col = local.value.column;
+  } else if (projected.kind === "marker") {
+    const countsByKey = new Map<string, number>();
+    for (const mp of projected.markerPoints) {
+      let cx: number | null = null;
+      let key: string;
+      if (mp.kind === "boundary" && mp.boundary !== undefined) {
+        cx = boundaryToX(mp.boundary);
+        key = `b:${mp.boundary}`;
+      } else if (mp.visibleCol !== undefined) {
+        cx = colX[mp.visibleCol] + cellW / 2;
+        key = `c:${mp.visibleCol}`;
+      } else {
+        continue;
       }
-      const vi = colToVi.get(col);
-      if (vi === undefined) continue;
-      const stackIdx = byCol.get(col) ?? 0;
-      byCol.set(col, stackIdx + 1);
-      const cx = colX[vi] + cellW / 2;
+      if (cx === null) continue;
+      const stackIdx = countsByKey.get(key) ?? 0;
+      countsByKey.set(key, stackIdx + 1);
       const cy = Math.max(y + 4, y + h - 5 - stackIdx * 6);
-      const fill = sanitizeColor(item.color, "#dc2626");
+      const fill = sanitizeColor(mp.item.color, mp.kind === "boundary" ? "#ea580c" : "#dc2626");
       parts.push(`<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="2.6" fill="${fill}"/>`);
     }
   }

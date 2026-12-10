@@ -1,8 +1,8 @@
 /**
- * Real Chromium Canvas2D vs Virtual SVG benchmark for 5k x 2k and 10k x 2k A3M MSAs (SL-AC07).
- * Launches local HTTP server + headless Google Chrome via CDP over WebSocket,
- * executes real Canvas2D (DPR=2) LOD 1 & LOD 2 scroll sweeps + Overlay selection + Virtual SVG baseline,
- * and prints median & P95 frame times, effective FPS, parse time, and JS heap usage.
+ * Real Headless Chromium Benchmark (SL-AC07, P1 #11):
+ * Explicitly separates:
+ *  1. Synchronous Canvas2D draw micro-benchmark (LOD 1 & LOD 2 draw time ms, NOT equated to presented FPS)
+ *  2. Real end-to-end `createViewer` + Web Worker load-to-interactive + continuous requestAnimationFrame scroll intervals.
  */
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
@@ -25,6 +25,7 @@ import {
   OverlayCanvasRenderer,
   ViewportGeometry,
 } from "./src/renderer/index.ts";
+import { createViewer } from "./src/viewer/index.ts";
 import { computeCompactColumnSummary } from "./src/worker/index.ts";
 
 function buildA3m(rows, width) {
@@ -45,8 +46,7 @@ function percentile(sorted, p) {
   return sorted[idx];
 }
 
-function measureScrollSweep(fn, frames = 40) {
-  // Warmup 5 frames
+function measureSyncDraw(fn, frames = 40) {
   for (let i = 0; i < 5; i++) fn(i);
   const times = [];
   for (let i = 0; i < frames; i++) {
@@ -55,12 +55,9 @@ function measureScrollSweep(fn, frames = 40) {
     times.push(performance.now() - t0);
   }
   times.sort((a, b) => a - b);
-  const med = percentile(times, 50);
-  const p95 = percentile(times, 95);
   return {
-    medianMs: Number(med.toFixed(2)),
-    p95Ms: Number(p95.toFixed(2)),
-    estFps: Number(Math.min(1000 / Math.max(med, 0.01), 1000).toFixed(1)),
+    medianDrawMs: Number(percentile(times, 50).toFixed(2)),
+    p95DrawMs: Number(percentile(times, 95).toFixed(2)),
   };
 }
 
@@ -82,12 +79,59 @@ function renderVirtualSvgFrame(svgEl, model, proj, vp) {
     }
   }
   svgEl.innerHTML = parts.join("");
-  // Force layout measurement like real browser paint
   void svgEl.getBoundingClientRect();
+}
+
+async function runRealViewerRafBench(text) {
+  const host = document.createElement("div");
+  host.style.width = "1160px";
+  host.style.height = "680px";
+  document.body.appendChild(host);
+
+  const tStart = performance.now();
+  const viewer = createViewer(host, { presentation: "studio", theme: "light" });
+  await viewer.controller.load(text, { format: "a3m" });
+  const loadToInteractiveMs = performance.now() - tStart;
+  const workerActive = viewer.controller.workerActive;
+
+  // Measure real requestAnimationFrame intervals during continuous scroll updates
+  const rafDeltas = [];
+  await new Promise((resolveRaf) => {
+    let prev = performance.now();
+    let count = 0;
+    const step = (now) => {
+      if (count > 0) rafDeltas.push(now - prev);
+      prev = now;
+      const vp = viewer.controller.viewport;
+      viewer.dispatch({
+        type: "setScroll",
+        x: (count * 173) % Math.max(1, vp.maxScrollX),
+        y: (count * 1217) % Math.max(1, vp.maxScrollY),
+      });
+      count++;
+      if (count < 30) requestAnimationFrame(step);
+      else resolveRaf();
+    };
+    requestAnimationFrame(step);
+  });
+
+  rafDeltas.sort((a, b) => a - b);
+  const res = {
+    workerActive,
+    loadToInteractiveMs: Number(loadToInteractiveMs.toFixed(1)),
+    rafIntervalMedianMs: Number(percentile(rafDeltas, 50).toFixed(2)),
+    rafIntervalP95Ms: Number(percentile(rafDeltas, 95).toFixed(2)),
+  };
+
+  viewer.dispose();
+  host.remove();
+  return res;
 }
 
 async function runDataset(rows, width) {
   const text = buildA3m(rows, width);
+  const realViewerE2E = await runRealViewerRafBench(text);
+
   const t0 = performance.now();
   const model = parseAlignment(text, { format: "a3m" });
   const parseMs = performance.now() - t0;
@@ -121,36 +165,32 @@ async function runDataset(rows, width) {
   const renderer = new MatrixCanvasRenderer();
   const overlay = new OverlayCanvasRenderer();
 
-  // LOD 1 (14x18 @ DPR=2, ~72x34 visible cells = ~2,448 cells/frame)
   const vp1 = new ViewportGeometry({ viewportWidth: vw, viewportHeight: vh, cellWidth: 14, cellHeight: 18, dpr });
   vp1.syncProjection(proj);
-  const canvasLod1 = measureScrollSweep((i) => {
+  const drawLod1 = measureSyncDraw((i) => {
     vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
     renderer.render(ctx, { model, projection: proj, viewport: vp1, palette: "clustal", referenceRow: 0, summary });
-  }, 40);
+  }, 35);
 
-  // Overlay selection latency
-  const overlayBench = measureScrollSweep((i) => {
+  const overlayBench = measureSyncDraw((i) => {
     overlay.render(octx, vp1, proj, {
       selection: { kind: "column", column: 1 + (i % 60) },
       hoveredCell: { visibleRow: i % 30, visibleCol: i % 60 },
       focusedCell: { origRow: i % 30, column: 1 + (i % 60) },
     });
-  }, 40);
+  }, 35);
 
-  // LOD 2 (zoomed out: cellWidth=1.5px, cellHeight=2px -> ~667x300 = ~200,000 visible cells/frame!)
   const vp2 = new ViewportGeometry({ viewportWidth: vw, viewportHeight: vh, cellWidth: 1.5, cellHeight: 2, dpr });
   vp2.syncProjection(proj);
-  const canvasLod2 = measureScrollSweep((i) => {
+  const drawLod2 = measureSyncDraw((i) => {
     vp2.setScroll((i * 41) % Math.max(1, vp2.maxScrollX), (i * 211) % Math.max(1, vp2.maxScrollY));
     renderer.render(ctx, { model, projection: proj, viewport: vp2, palette: "clustal", referenceRow: 0, summary });
-  }, 30);
+  }, 25);
 
-  // Virtual SVG baseline (same 1000x600 viewport, 14x18 cells)
-  const svgBaseline = measureScrollSweep((i) => {
+  const svgBaseline = measureSyncDraw((i) => {
     vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
     renderVirtualSvgFrame(svgEl, model, proj, vp1);
-  }, 15);
+  }, 12);
 
   const heapMiB = performance.memory ? Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
 
@@ -161,15 +201,19 @@ async function runDataset(rows, width) {
 
   return {
     dataset: rows + "x" + width,
+    environment: { userAgent: navigator.userAgent, dpr },
     slabs: model.slabCount,
     totalInsertions: model.totalInsertions,
-    parseMs: Number(parseMs.toFixed(1)),
-    summaryMs: Number(summaryMs.toFixed(1)),
-    canvasLod1_14x18_dpr2: canvasLod1,
-    canvasLod2_pixelOverview: canvasLod2,
-    overlaySelect: overlayBench,
-    virtualSvgBaseline_14x18: svgBaseline,
-    speedupCanvasVsSvg: Number((svgBaseline.medianMs / Math.max(0.01, canvasLod1.medianMs)).toFixed(1)),
+    syncParseMs: Number(parseMs.toFixed(1)),
+    syncSummaryMs: Number(summaryMs.toFixed(1)),
+    realViewerWorkerE2E: realViewerE2E,
+    drawMicrobench: {
+      canvasLod1_14x18_dpr2: drawLod1,
+      canvasLod2_pixelOverview: drawLod2,
+      overlaySelect: overlayBench,
+      virtualSvgBaseline_14x18: svgBaseline,
+      drawSpeedupCanvasVsSvg: Number((svgBaseline.medianDrawMs / Math.max(0.01, drawLod1.medianDrawMs)).toFixed(1)),
+    },
     jsHeapMiB: heapMiB,
   };
 }
@@ -183,6 +227,15 @@ window.__runBench = async () => {
 `;
 
 async function runCdpBenchmark() {
+  const workerBuilt = await esbuild.build({
+    entryPoints: [resolve(ROOT, "src/worker/entry.ts")],
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    write: false,
+  });
   const built = await esbuild.build({
     stdin: { contents: HARNESS_CODE, resolveDir: ROOT, loader: "ts" },
     bundle: true,
@@ -192,8 +245,10 @@ async function runCdpBenchmark() {
     minify: true,
     write: false,
   });
-  const jsBundle = built.outputFiles[0].text;
-  const html = `<!doctype html><html><body><script>${jsBundle}</script></body></html>`;
+
+  const workerLiteral = JSON.stringify(workerBuilt.outputFiles[0].text).replaceAll("</script>", "<\\/script>");
+  const jsBundle = built.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
+  const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};</script><script>${jsBundle}</script></body></html>`;
 
   const server = createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -211,6 +266,7 @@ async function runCdpBenchmark() {
       "--no-sandbox",
       "--disable-setuid-sandbox",
       "--disable-dev-shm-usage",
+      "--window-size=1280,800",
       "--remote-debugging-port=0",
       `--user-data-dir=${userDataDir}`,
       url,
@@ -219,7 +275,6 @@ async function runCdpBenchmark() {
   );
 
   try {
-    // Wait for DevTools WebSocket URL on stderr
     const wsUrl = await new Promise((resolveWs, rejectWs) => {
       let buf = "";
       const timer = setTimeout(() => rejectWs(new Error("Timed out waiting for Chrome DevTools")), 15_000);
@@ -237,7 +292,6 @@ async function runCdpBenchmark() {
       });
     });
 
-    // Discover the page target WebSocket
     const httpBase = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "");
     let pageWsUrl = null;
     for (let attempt = 0; attempt < 20; attempt++) {
@@ -274,7 +328,6 @@ async function runCdpBenchmark() {
         ws.send(JSON.stringify({ id, method, params }));
       });
 
-    // Wait until window.__runBench is defined
     for (let i = 0; i < 30; i++) {
       const check = await sendCdp("Runtime.evaluate", {
         expression: "typeof window.__runBench",
@@ -296,9 +349,8 @@ async function runCdpBenchmark() {
       throw new Error(`Browser benchmark exception: ${JSON.stringify(evalRes.exceptionDetails)}`);
     }
 
-    const results = evalRes.result.value;
-    console.log("\n=== SeqLoom Real Headless Chromium Benchmark (1000x600 viewport, DPR=2) ===");
-    console.log(JSON.stringify(results, null, 2));
+    console.log("\n=== SeqLoom Real Headless Chromium E2E + Draw Micro-Benchmark ===");
+    console.log(JSON.stringify(evalRes.result.value, null, 2));
   } finally {
     const exited = new Promise((r) => chrome.once("exit", r));
     chrome.kill("SIGKILL");
@@ -306,9 +358,7 @@ async function runCdpBenchmark() {
     server.close();
     try {
       rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-    } catch {
-      // Chrome sub-processes may still be flushing temp profile on exit
-    }
+    } catch {}
   }
 }
 

@@ -20,11 +20,15 @@ export {
   isStopCode,
 } from "./alphabet.ts";
 export { SeqLoomError, type Diagnostic, type SeqLoomErrorCode } from "./errors.ts";
+export { Sha256, sha256Bytes, sha256String } from "./sha256.ts";
 export {
   AlignmentModel,
+  MAX_SLAB_ROWS,
   SLAB_MASK,
   SLAB_ROWS,
   SLAB_SHIFT,
+  TARGET_SLAB_BYTES,
+  chooseSlabShift,
   createEmptyInsertionStore,
   type CoordinateResult,
   type Format,
@@ -32,6 +36,7 @@ export {
   type InsertionStore,
   type LocalPosition,
   type RowMeta,
+  type SequenceIdentity,
   type SourceMeta,
   type TransferableAlignmentData,
   type UnmappedReason,
@@ -59,17 +64,26 @@ export {
   type StatisticsOptions,
 } from "./statistics.ts";
 export {
+  projectTrack,
   resolveScalarTrackToMatchColumns,
+  resolveTrackRowIndex,
   validateTrack,
   type IntervalSpan,
   type MarkerItem,
+  type ProjectedIntervalSegment,
+  type ProjectedMarkerPoint,
+  type ProjectedScalarBoundaryPoint,
+  type ProjectedScalarMatchPoint,
+  type ProjectedTrack,
   type ScalarPoint,
   type TrackBinding,
+  type TrackBindingMode,
   type TrackData,
   type TrackProvenance,
   type TrackSpec,
   type TrackValidationIssue,
   type TrackValidationResult,
+  type UnmappedTrackRecord,
 } from "./tracks.ts";
 export {
   blosum62Score,

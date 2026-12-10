@@ -228,6 +228,7 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
         const studioPres = v.root.dataset.presentation;
         const svg = v.exportSvg();
         return {
+          workerActive: v.controller.workerActive,
           rowCount: m.rowCount,
           width: m.width,
           tracksCount: v.controller.externalTracks.length,
@@ -245,6 +246,7 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     ws.close();
     assert.equal(audit.exceptionDetails, undefined);
     const val = audit.result.value;
+    assert.equal(val.workerActive, true);
     assert.equal(val.rowCount, 8);
     assert.equal(val.width, 28);
     assert.equal(val.tracksCount, 3);

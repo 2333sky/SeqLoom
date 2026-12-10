@@ -7,10 +7,10 @@ const ROOT = resolve(import.meta.dirname, "..");
 const TARGETS = [
   { name: "seqloom/core (pure engine)", entry: "src/core/index.ts" },
   { name: "seqloom/parsers (4 formats + .gz)", entry: "src/parsers/index.ts" },
-  { name: "seqloom/renderer (Canvas2D + core, base embed)", entry: "src/renderer/index.ts", budgetGzipKiB: 35 },
+  { name: "seqloom/renderer (Canvas2D + core, base embed)", entry: "src/renderer/index.ts", budgetGzipKiB: 15 },
   { name: "seqloom/worker (lazy Worker chunk)", entry: "src/worker/entry.ts" },
   { name: "seqloom/export (SVG figure exporter, browser)", entry: "src/export/svg.ts" },
-  { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts" },
+  { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts", budgetGzipKiB: 45 },
 ];
 
 async function measure(target) {

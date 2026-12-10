@@ -3,7 +3,7 @@ import type { AlignmentModel } from "../core/model.ts";
 import { logoLetterColor, type PaletteName } from "../core/palettes.ts";
 import type { Projection } from "../core/projection.ts";
 import { columnStatistics, type LogoHeightMode } from "../core/statistics.ts";
-import { resolveScalarTrackToMatchColumns, type TrackSpec } from "../core/tracks.ts";
+import { projectTrack, type TrackSpec } from "../core/tracks.ts";
 import { LOGO_GLYPH_PATHS } from "../export/logo-paths.ts";
 import type { CompactColumnSummary } from "../worker/protocol.ts";
 import type { ViewportGeometry } from "./viewport.ts";
@@ -157,104 +157,90 @@ export class TracksCanvasRenderer {
   ): number {
     let drawCalls = 0;
     const cellW = viewport.cellWidth;
+    const projected = projectTrack(model, projection, track);
 
-    if (track.data.kind === "scalar") {
-      const { values } = resolveScalarTrackToMatchColumns(model, track);
-      let lo = track.data.domain ? track.data.domain[0] : Infinity;
-      let hi = track.data.domain ? track.data.domain[1] : -Infinity;
-      if (!track.data.domain) {
-        for (const v of values) {
-          if (v !== null) {
-            if (v < lo) lo = v;
-            if (v > hi) hi = v;
-          }
-        }
-        if (!Number.isFinite(lo) || !Number.isFinite(hi)) return 0;
-        if (lo === hi) {
-          lo -= 1;
-          hi += 1;
-        }
+    const boundaryToViewportX = (boundary: number): number | null => {
+      if (boundary === 0) {
+        const vc = projection.colToVisible[1];
+        return vc !== undefined && vc >= colStart && vc < colEnd ? viewport.colToViewportX(vc) : null;
       }
+      const vc = projection.colToVisible[boundary];
+      if (vc !== undefined && vc >= colStart && vc < colEnd) {
+        return viewport.colToViewportX(vc) + cellW;
+      }
+      return null;
+    };
+
+    if (projected.kind === "scalar" && projected.domain) {
+      const [lo, hi] = projected.domain;
       const span = hi - lo;
-      if (track.data.display === "line") {
+
+      if (projected.coordinate === "insertion-boundary") {
+        ctx.fillStyle = "#ea580c";
+        for (const pt of projected.scalarBoundaryPoints) {
+          const bx = boundaryToViewportX(pt.boundary);
+          if (bx === null) continue;
+          const norm = Math.max(0, Math.min(1, (pt.value - lo) / span));
+          const barH = Math.max(1, norm * (h - 2));
+          ctx.fillRect(bx - 1.5, y + h - 1 - barH, 3, barH);
+          drawCalls++;
+        }
+      } else if (projected.display === "line") {
         ctx.strokeStyle = accent;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        let started = false;
-        for (let vc = colStart; vc < colEnd; vc++) {
-          const v = values[projection.visibleCols[vc] - 1];
-          if (v === null) {
-            started = false;
-            continue;
-          }
-          const norm = Math.max(0, Math.min(1, (v - lo) / span));
-          const px = viewport.colToViewportX(vc) + cellW / 2;
+        let prevVc = -2;
+        for (const pt of projected.scalarMatchPoints) {
+          if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
+          const norm = Math.max(0, Math.min(1, (pt.value - lo) / span));
+          const px = viewport.colToViewportX(pt.visibleCol) + cellW / 2;
           const py = y + h - 2 - norm * (h - 4);
-          if (!started) {
-            ctx.moveTo(px, py);
-            started = true;
-          } else {
-            ctx.lineTo(px, py);
-          }
+          if (pt.visibleCol !== prevVc + 1) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+          prevVc = pt.visibleCol;
         }
         ctx.stroke();
         drawCalls++;
       } else {
         ctx.fillStyle = accent;
-        for (let vc = colStart; vc < colEnd; vc++) {
-          const v = values[projection.visibleCols[vc] - 1];
-          if (v === null) continue;
-          const norm = Math.max(0, Math.min(1, (v - lo) / span));
+        for (const pt of projected.scalarMatchPoints) {
+          if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
+          const norm = Math.max(0, Math.min(1, (pt.value - lo) / span));
           const barH = Math.max(0.5, norm * (h - 2));
-          ctx.fillRect(viewport.colToViewportX(vc) + 0.5, y + h - 1 - barH, Math.max(1, cellW - 1), barH);
+          ctx.fillRect(viewport.colToViewportX(pt.visibleCol) + 0.5, y + h - 1 - barH, Math.max(1, cellW - 1), barH);
           drawCalls++;
         }
       }
-    } else if (track.data.kind === "interval") {
-      const rowIdx =
-        track.binding.coordinate === "residue" && track.binding.rowId
-          ? model.findRowById(track.binding.rowId)
-          : null;
-      for (const sp of track.data.spans) {
-        let startCol = sp.start;
-        let endCol = sp.end;
-        if (track.binding.coordinate === "residue" && rowIdx !== null) {
-          const s = model.resolveResidueToLocal(rowIdx, sp.start);
-          const e = model.resolveResidueToLocal(rowIdx, sp.end);
-          if (s.status !== "mapped" || e.status !== "mapped") continue;
-          startCol = s.value.kind === "match" ? s.value.column : s.value.afterMatchColumn + 1;
-          endCol = e.value.kind === "match" ? e.value.column : e.value.afterMatchColumn;
-        }
-        const vcStart = projection.colToVisible[startCol];
-        const vcEnd = projection.colToVisible[endCol];
-        if (vcStart === undefined || vcEnd === undefined || vcStart < 0 || vcEnd < 0) continue;
-        if (vcEnd < colStart || vcStart >= colEnd) continue;
-        const sx = viewport.colToViewportX(Math.max(colStart, vcStart));
-        const ex = viewport.colToViewportX(Math.min(colEnd - 1, vcEnd)) + cellW;
-        ctx.fillStyle = sp.color ?? "#6366f1";
+    } else if (projected.kind === "interval") {
+      for (const seg of projected.intervalSegments) {
+        if (seg.endVisibleCol < colStart || seg.startVisibleCol >= colEnd) continue;
+        const clampedStart = Math.max(colStart, seg.startVisibleCol);
+        const clampedEnd = Math.min(colEnd - 1, seg.endVisibleCol);
+        const sx = viewport.colToViewportX(clampedStart);
+        const ex = viewport.colToViewportX(clampedEnd) + cellW;
+        ctx.fillStyle = seg.color ?? "#6366f1";
         ctx.fillRect(sx, y + 2, Math.max(1, ex - sx), Math.max(2, h - 4));
         drawCalls++;
       }
-    } else if (track.data.kind === "marker") {
-      const rowIdx =
-        track.binding.coordinate === "residue" && track.binding.rowId
-          ? model.findRowById(track.binding.rowId)
-          : null;
-      const countsByVc = new Map<number, number>();
-      for (const item of track.data.items) {
-        let col = item.position;
-        if (track.binding.coordinate === "residue" && rowIdx !== null) {
-          const local = model.resolveResidueToLocal(rowIdx, item.position);
-          if (local.status !== "mapped" || local.value.kind !== "match") continue;
-          col = local.value.column;
+    } else if (projected.kind === "marker") {
+      const countsByKey = new Map<string, number>();
+      for (const mp of projected.markerPoints) {
+        let cx: number | null = null;
+        let stackKey: string;
+        if (mp.kind === "boundary" && mp.boundary !== undefined) {
+          cx = boundaryToViewportX(mp.boundary);
+          stackKey = `b:${mp.boundary}`;
+        } else if (mp.visibleCol !== undefined && mp.visibleCol >= colStart && mp.visibleCol < colEnd) {
+          cx = viewport.colToViewportX(mp.visibleCol) + cellW / 2;
+          stackKey = `c:${mp.visibleCol}`;
+        } else {
+          continue;
         }
-        const vc = projection.colToVisible[col];
-        if (vc === undefined || vc < colStart || vc >= colEnd) continue;
-        const idx = countsByVc.get(vc) ?? 0;
-        countsByVc.set(vc, idx + 1);
-        const cx = viewport.colToViewportX(vc) + cellW / 2;
+        if (cx === null) continue;
+        const idx = countsByKey.get(stackKey) ?? 0;
+        countsByKey.set(stackKey, idx + 1);
         const cy = Math.max(y + 4, y + h - 5 - idx * 6);
-        ctx.fillStyle = item.color ?? "#dc2626";
+        ctx.fillStyle = mp.item.color ?? (mp.kind === "boundary" ? "#ea580c" : "#dc2626");
         ctx.beginPath();
         ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
         ctx.fill();

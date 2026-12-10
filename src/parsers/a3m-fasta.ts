@@ -44,6 +44,7 @@ export class A3mFastaStreamParser {
   #activeInsBytes: number[] = [];
 
   #chainLengths?: number[];
+  #chainCardinality?: number[];
   #ignoredA3mDots = 0;
   #sawColabfoldHeader = false;
   #doneTargetBlock = false;
@@ -53,7 +54,11 @@ export class A3mFastaStreamParser {
     this.#limits = options.limits;
     this.#targetBlockIndex = options.blockIndex;
     this.#builder = new AlignmentBuilder(options.format, options.limits, options.duplicateNames);
-    if (options.sha256) this.#builder.setSourceInfo({ sha256: options.sha256 });
+    this.#builder.setSourceInfo({ sha256: options.sha256, blockIndex: options.blockIndex });
+  }
+
+  setSha256(sha256: string): void {
+    this.#builder.setSourceInfo({ sha256 });
   }
 
   addByteCount(bytes: number): void {
@@ -102,11 +107,12 @@ export class A3mFastaStreamParser {
         if (match) {
           this.#sawColabfoldHeader = true;
           this.#chainLengths = match[1].split(",").map((s) => Number.parseInt(s, 10));
+          this.#chainCardinality = match[2].split(",").map((s) => Number.parseInt(s, 10));
           this.#builder.addDiagnostic({
             level: "info",
             code: "COLABFOLD_MULTIMER_HEADER",
-            message: `Parsed ColabFold multimer header with chain lengths [${this.#chainLengths.join(", ")}].`,
-            details: { chainLengths: this.#chainLengths, cardinality: match[2] },
+            message: `Parsed ColabFold multimer header with chain lengths [${this.#chainLengths.join(", ")}] and cardinality [${this.#chainCardinality.join(", ")}].`,
+            details: { chainLengths: this.#chainLengths, cardinality: this.#chainCardinality },
           });
           return;
         }
@@ -256,9 +262,23 @@ export class A3mFastaStreamParser {
       });
     }
 
+    if (this.#sawColabfoldHeader && this.#chainLengths) {
+      const sum = this.#chainLengths.reduce((acc, n) => acc + n, 0);
+      if (sum !== this.#builder.width) {
+        this.#builder.addDiagnostic({
+          level: "warning",
+          code: "COLABFOLD_CHAIN_LENGTH_MISMATCH",
+          message: `ColabFold header chainLengths sum (${sum}) does not equal alignment match width (${this.#builder.width}).`,
+          details: { chainLengths: this.#chainLengths, sum, width: this.#builder.width },
+        });
+      }
+    }
+
     this.#builder.setSourceInfo({
       byteLength: this.#byteLength,
+      blockIndex: this.#targetBlockIndex,
       chainLengths: this.#sawColabfoldHeader ? this.#chainLengths : undefined,
+      chainCardinality: this.#sawColabfoldHeader ? this.#chainCardinality : undefined,
       blockCount: this.#nonEmptyBlocks > 1 ? this.#nonEmptyBlocks : undefined,
     });
 
