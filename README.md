@@ -13,6 +13,16 @@ SeqLoom is a host-agnostic multiple sequence alignment (MSA) visualization and a
 
 > **Alpha development:** The current source tree contains the engine, renderer, Studio, SDK, CLI and MCP server. The package is not published to npm; APIs and distribution details may change. See [Issue #2](https://github.com/2333sky/SeqLoom/issues/2) for outstanding release gates.
 
+## Live demo & screenshots
+
+**[Open SeqLoom Studio online](https://2333sky.github.io/SeqLoom/)** — GitHub Pages deployment is configured; the link becomes available after Pages is enabled and the deployment workflow succeeds on `main`. The hosted demo is the same standalone Studio as the local build, not a mockup. It runs in the browser with a bundled synthetic alignment; no server-side analysis or file upload is required by the Studio.
+
+<!-- studio-screenshots:start -->
+Real light and dark Studio screenshots will be added here by the screenshot workflow after successful Chromium capture.
+<!-- studio-screenshots:end -->
+
+See [demo deployment and screenshot instructions](docs/DEMO.md) for the current preview process.
+
 ## Why SeqLoom?
 
 - **Scientifically meaningful coordinates.** Match columns, biological residue positions and A3M insertion boundaries are distinct. Versioned alignment and sequence identities help prevent applying annotations to the wrong scientific object.
