@@ -1,4 +1,4 @@
-import type { AlignmentModel } from "./model.ts";
+import { PARSED_IDENTITY_VERSION, type AlignmentModel, type Format } from "./model.ts";
 import type { SeqLoomErrorCode } from "./errors.ts";
 import type { Projection } from "./projection.ts";
 
@@ -7,15 +7,19 @@ export type TrackBindingMode = "model-local" | "source-bound" | "sequence-bound"
 export interface TrackBinding {
   readonly coordinate: "match" | "residue" | "insertion-boundary";
   /**
-   * Binding semantics (v0.3 P0 #2):
-   * - "model-local": ephemeral local track bound to current loaded model (default if no digest given).
-   * - "source-bound": requires verified alignment identity (sourceSha256 or parsedSha256).
-   * - "sequence-bound": requires verified biological sequenceSha256 (protein-ungapped@1); reusable across different MSAs containing the same biological sequence.
+   * Binding semantics (v0.3 P0-2):
+   * - "model-local": ephemeral local track bound to current loaded model only.
+   * - "source-bound": requires exact parsed alignment identity (`parsedSha256` v2, or `sourceSha256` + `sourceFormat` + `blockIndex`).
+   * - "sequence-bound": for `residue` coordinates, requires `sequenceSha256` (`protein-ungapped@1`);
+   *   for `match` or `insertion-boundary`, ALSO requires verified alignment identity.
    */
   readonly mode?: TrackBindingMode;
   /** Required when coordinate === "residue" unless sequenceSha256 uniquely resolves a row in sequence-bound mode. */
   readonly rowId?: string;
   readonly sourceSha256?: string;
+  readonly sourceFormat?: Format;
+  readonly blockIndex?: number;
+  readonly parsedIdentityVersion?: number;
   readonly parsedSha256?: string;
   readonly sequenceSha256?: string;
   readonly sequenceNormalization?: "protein-ungapped@1";
@@ -174,6 +178,26 @@ export function validateTrack(
   }
 
   const binding = track.binding;
+  const coord = binding.coordinate;
+  if (coord !== "match" && coord !== "residue" && coord !== "insertion-boundary") {
+    errors.push({
+      code: "INVALID_ARGUMENT",
+      message: `Unsupported binding.coordinate: ${String(coord)}`,
+      path: "binding.coordinate",
+    });
+  }
+  if (
+    binding.mode !== undefined &&
+    binding.mode !== "model-local" &&
+    binding.mode !== "source-bound" &&
+    binding.mode !== "sequence-bound"
+  ) {
+    errors.push({
+      code: "INVALID_ARGUMENT",
+      message: `Unsupported binding.mode: ${String(binding.mode)}`,
+      path: "binding.mode",
+    });
+  }
   const mode: TrackBindingMode =
     binding.mode ??
     (binding.sequenceSha256
@@ -182,21 +206,6 @@ export function validateTrack(
         ? "source-bound"
         : "model-local");
 
-  // Enforce required digests for source-bound / sequence-bound modes
-  if (mode === "source-bound" && !binding.sourceSha256 && !binding.parsedSha256) {
-    errors.push({
-      code: "IDENTITY_MISMATCH",
-      message: "source-bound track must declare binding.sourceSha256 or binding.parsedSha256",
-      path: "binding",
-    });
-  }
-  if (mode === "sequence-bound" && !binding.sequenceSha256) {
-    errors.push({
-      code: "IDENTITY_MISMATCH",
-      message: "sequence-bound track must declare binding.sequenceSha256",
-      path: "binding.sequenceSha256",
-    });
-  }
   if (
     binding.sequenceNormalization !== undefined &&
     binding.sequenceNormalization !== "protein-ungapped@1"
@@ -208,30 +217,105 @@ export function validateTrack(
     });
   }
 
-  // Verify raw sourceSha256 if declared
+  // Verify any declared alignment identity fields (and determine whether exact alignment identity is verified)
+  let alignmentIdentityVerified = false;
+  let alignmentIdentityError = false;
+
+  if (
+    binding.parsedIdentityVersion !== undefined &&
+    binding.parsedIdentityVersion !== PARSED_IDENTITY_VERSION
+  ) {
+    alignmentIdentityError = true;
+    errors.push({
+      code: "IDENTITY_MISMATCH",
+      message: `Unsupported Track parsedIdentityVersion ${binding.parsedIdentityVersion}; expected ${PARSED_IDENTITY_VERSION}`,
+      path: "binding.parsedIdentityVersion",
+    });
+  }
+
+  if (binding.parsedSha256 !== undefined) {
+    if (binding.parsedSha256.toLowerCase() !== model.source.parsedSha256.toLowerCase()) {
+      alignmentIdentityError = true;
+      errors.push({
+        code: "IDENTITY_MISMATCH",
+        message: `Track parsedSha256 (${binding.parsedSha256}) does not match model (${model.source.parsedSha256})`,
+        path: "binding.parsedSha256",
+      });
+    } else if (!alignmentIdentityError) {
+      alignmentIdentityVerified = true;
+    }
+  }
+
+  if (binding.sourceFormat !== undefined && binding.sourceFormat !== model.source.format) {
+    alignmentIdentityError = true;
+    errors.push({
+      code: "IDENTITY_MISMATCH",
+      message: `Track sourceFormat (${binding.sourceFormat}) does not match model format (${model.source.format})`,
+      path: "binding.sourceFormat",
+    });
+  }
+
+  if (binding.blockIndex !== undefined && binding.blockIndex !== model.source.blockIndex) {
+    alignmentIdentityError = true;
+    errors.push({
+      code: "IDENTITY_MISMATCH",
+      message: `Track blockIndex (${binding.blockIndex}) does not match model blockIndex (${model.source.blockIndex})`,
+      path: "binding.blockIndex",
+    });
+  }
+
   if (binding.sourceSha256 !== undefined) {
     if (!model.source.sha256) {
+      alignmentIdentityError = true;
       errors.push({
         code: "IDENTITY_MISMATCH",
         message: "Track declares sourceSha256, but loaded model has no verified raw sha256 digest",
         path: "binding.sourceSha256",
       });
     } else if (binding.sourceSha256.toLowerCase() !== model.source.sha256.toLowerCase()) {
+      alignmentIdentityError = true;
       errors.push({
         code: "IDENTITY_MISMATCH",
         message: `Track sourceSha256 (${binding.sourceSha256}) does not match model (${model.source.sha256})`,
         path: "binding.sourceSha256",
       });
+    } else if (
+      !alignmentIdentityError &&
+      binding.sourceFormat !== undefined &&
+      binding.blockIndex !== undefined
+    ) {
+      // Complete raw contract (raw sha256 + format + blockIndex) verifies alignment identity
+      alignmentIdentityVerified = true;
     }
   }
 
-  // Verify parsedSha256 if declared
-  if (binding.parsedSha256 !== undefined) {
-    if (binding.parsedSha256.toLowerCase() !== model.source.parsedSha256.toLowerCase()) {
+  if (alignmentIdentityError) {
+    alignmentIdentityVerified = false;
+  }
+
+  // Enforce binding mode x coordinate space compatibility (P0-2)
+  if (mode === "source-bound") {
+    if (!alignmentIdentityVerified && !alignmentIdentityError) {
       errors.push({
         code: "IDENTITY_MISMATCH",
-        message: `Track parsedSha256 (${binding.parsedSha256}) does not match model (${model.source.parsedSha256})`,
-        path: "binding.parsedSha256",
+        message:
+          "source-bound track requires exact alignment identity: supply binding.parsedSha256 (seqloom-record@2) or complete raw contract (sourceSha256 + sourceFormat + blockIndex); raw sourceSha256 alone cannot distinguish multi-block or format interpretations",
+        path: "binding",
+      });
+    }
+  } else if (mode === "sequence-bound") {
+    if (!binding.sequenceSha256) {
+      errors.push({
+        code: "IDENTITY_MISMATCH",
+        message: "sequence-bound track must declare binding.sequenceSha256",
+        path: "binding.sequenceSha256",
+      });
+    }
+    if ((coord === "match" || coord === "insertion-boundary") && !alignmentIdentityVerified && !alignmentIdentityError) {
+      errors.push({
+        code: "IDENTITY_MISMATCH",
+        message: `sequence-bound track with '${coord}' coordinates requires an exact alignment identity (parsedSha256 or sourceSha256 + sourceFormat + blockIndex); matching biological sequences do not imply identical alignment columns`,
+        path: "binding.coordinate",
       });
     }
   }
@@ -263,7 +347,6 @@ export function validateTrack(
         });
       }
     } else {
-      // Cross-MSA reuse: locate row by exact biological sequenceSha256
       const matches = model.findRowsBySequenceSha256(expectedSeqSha);
       if (matches.length === 1) {
         resolvedRowIndex = matches[0];
@@ -283,7 +366,6 @@ export function validateTrack(
     }
   }
 
-  const coord = binding.coordinate;
   if (coord === "residue" && resolvedRowIndex === null && errors.length === 0) {
     errors.push({
       code: "INVALID_ARGUMENT",

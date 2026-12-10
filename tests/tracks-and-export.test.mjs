@@ -28,6 +28,8 @@ test("SL-AC04 / Track validation: scalar, interval, and multi-mutation marker tr
       coordinate: "residue",
       rowId: "r1",
       sourceSha256: model.source.sha256,
+      sourceFormat: "a3m",
+      blockIndex: 0,
     },
     provenance: { source: "assay-2026", units: "ddG" },
     data: {
@@ -41,6 +43,14 @@ test("SL-AC04 / Track validation: scalar, interval, and multi-mutation marker tr
   const ok = validateTrack(model, validMarker);
   assert.equal(ok.valid, true);
   assert.equal(ok.resolvedRowIndex, 1);
+
+  // Raw sourceSha256 alone without sourceFormat + blockIndex (or parsedSha256) is rejected
+  const rawOnly = {
+    ...validMarker,
+    binding: { coordinate: "residue", rowId: "r1", sourceSha256: model.source.sha256 },
+  };
+  assert.equal(validateTrack(model, rawOnly).valid, false);
+  assert.equal(validateTrack(model, rawOnly).errors[0].code, "IDENTITY_MISMATCH");
 
   // Wrong WT residue is rejected with IDENTITY_MISMATCH
   const badWt = {

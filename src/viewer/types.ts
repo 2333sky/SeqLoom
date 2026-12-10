@@ -65,6 +65,7 @@ export interface ViewStateV1 {
   readonly source: {
     readonly format: Format;
     readonly sha256?: string;
+    readonly parsedIdentityVersion?: number;
     readonly parsedSha256?: string;
     readonly blockIndex?: number;
     readonly rowCount: number;

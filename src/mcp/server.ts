@@ -62,6 +62,9 @@ const TRACK_SPEC_SCHEMA = {
         mode: { type: "string", enum: ["model-local", "source-bound", "sequence-bound"] },
         rowId: { type: "string" },
         sourceSha256: { type: "string" },
+        sourceFormat: { type: "string", enum: ["a3m", "fasta", "clustal", "stockholm"] },
+        blockIndex: { type: "integer", minimum: 0 },
+        parsedIdentityVersion: { type: "integer", const: 2 },
         parsedSha256: { type: "string" },
         sequenceSha256: { type: "string" },
         sequenceNormalization: { type: "string", enum: ["protein-ungapped@1"] },
@@ -295,6 +298,7 @@ const VALID_SORTS = new Set([
 function modelIdentityPayload(model: AlignmentModel, rawSha256: string) {
   return {
     rawSha256,
+    parsedIdentityVersion: model.source.parsedIdentityVersion,
     parsedSha256: model.source.parsedSha256,
     format: model.source.format,
     blockIndex: model.source.blockIndex,
@@ -483,6 +487,7 @@ export class SeqLoomMcpServer {
           totalInsertions: model.totalInsertions,
           byteLength: model.source.byteLength,
           sha256: rawSha256,
+          parsedIdentityVersion: model.source.parsedIdentityVersion,
           parsedSha256: model.source.parsedSha256,
           blockIndex: model.source.blockIndex,
           chainLengths: model.source.chainLengths ?? null,

@@ -343,5 +343,326 @@ test("P1 #12: Built dist/ production JS + bin/seqloom.mjs works in standard Node
   assert.equal(cli.status, 0, cli.stderr);
   const parsed = JSON.parse(cli.stdout);
   assert.equal(parsed.rowCount, 2);
+  assert.equal(parsed.parsedIdentityVersion, 2);
   assert.ok(parsed.parsedSha256);
+});
+
+test("Round 2 P0-1: seqloom-record@2 ParsedAlignmentIdentity covers row names/descriptions, multimer chains, embeddedTracks, CRLF/gz equivalence, and version/conflict/unverified diagnostics", async () => {
+  // 1. Same matrix/insertions, different row names (>Enzyme_WT / >Mutant_A vs >Species_1 / >Species_2)
+  const vA = new ViewerController();
+  const vB = new ViewerController();
+  const msaA = ">Enzyme_WT catalytic domain\nACDEFG\n>Mutant_A D3A\nAC-EFG\n";
+  const msaB = ">Species_1 ortholog\nACDEFG\n>Species_2 paralog\nAC-EFG\n";
+  await vA.load(msaA, { format: "fasta" });
+  await vB.load(msaB, { format: "fasta" });
+  assert.equal(vA.model.source.parsedIdentityVersion, 2);
+  assert.notEqual(vA.model.source.parsedSha256, vB.model.source.parsedSha256);
+
+  vA.dispatch({ type: "setPalette", palette: "taylor" });
+  vA.dispatch({ type: "setReference", rowId: "r1" });
+  vA.selectFromUser({ kind: "cell", origRow: 0, column: 3 });
+  const stateA = vA.exportState();
+  assert.equal(stateA.source?.parsedIdentityVersion, 2);
+
+  // Restoring onto msaB must keep visual prefs (palette) but refuse scientific state
+  const diffNameRep = vB.restoreState(stateA);
+  assert.equal(vB.palette, "taylor");
+  assert.equal(vB.selection, null);
+  assert.equal(vB.referenceRow, 0);
+  assert.ok(diffNameRep.skipped.some((s) => s.field === "selection" && s.reason === "source-identity-changed"));
+  assert.ok(diffNameRep.skipped.some((s) => s.field === "referenceRowId" && s.reason === "source-identity-changed"));
+
+  // 2. Same matrix, different row description -> different parsedSha256
+  const mDesc1 = parseAlignment(">Enzyme_WT desc_one\nACDEFG\n", { format: "fasta" });
+  const mDesc2 = parseAlignment(">Enzyme_WT desc_two\nACDEFG\n", { format: "fasta" });
+  assert.notEqual(mDesc1.source.parsedSha256, mDesc2.source.parsedSha256);
+
+  // 3. Same matrix, different ColabFold chainLengths / chainCardinality -> different parsedSha256
+  const mChain1 = parseAlignment("#3,3\t1,1\n>q\nACDEFG\n>h\nACDEFG\n", { format: "a3m" });
+  const mChain2 = parseAlignment("#2,4\t1,1\n>q\nACDEFG\n>h\nACDEFG\n", { format: "a3m" });
+  const mChain3 = parseAlignment("#3,3\t1,2\n>q\nACDEFG\n>h\nACDEFG\n", { format: "a3m" });
+  assert.notEqual(mChain1.source.parsedSha256, mChain2.source.parsedSha256);
+  assert.notEqual(mChain1.source.parsedSha256, mChain3.source.parsedSha256);
+
+  // 4. Same matrix, different Stockholm #=GC SS_cons embedded track -> different parsedSha256
+  const sto1 = "# STOCKHOLM 1.0\ns1 ACDEFG\ns2 AC-EFG\n#=GC SS_cons HHH...\n//\n";
+  const sto2 = "# STOCKHOLM 1.0\ns1 ACDEFG\ns2 AC-EFG\n#=GC SS_cons ...EEE\n//\n";
+  const mSto1 = parseAlignment(sto1, { format: "stockholm" });
+  const mSto2 = parseAlignment(sto2, { format: "stockholm" });
+  assert.notEqual(mSto1.source.parsedSha256, mSto2.source.parsedSha256);
+
+  // 5. Same scientific record with CRLF vs LF or .gz wrapping -> SAME parsedSha256 even though raw sha256 differs!
+  const lfBytes = new TextEncoder().encode(msaA);
+  const crlfBytes = new TextEncoder().encode(msaA.replace(/\n/g, "\r\n"));
+  const gzBytes = new Uint8Array(gzipSync(Buffer.from(msaA, "utf8")));
+  async function* singleChunk(bytes) {
+    yield bytes;
+  }
+  const mLf = await parseAlignmentStream(singleChunk(lfBytes), { format: "fasta", computeSha256: true });
+  const mCrlf = await parseAlignmentStream(singleChunk(crlfBytes), { format: "fasta", computeSha256: true });
+  const mGz = await parseAlignmentStream(singleChunk(gzBytes), { format: "fasta", computeSha256: true });
+  assert.notEqual(mLf.source.sha256, mCrlf.source.sha256);
+  assert.notEqual(mLf.source.sha256, mGz.source.sha256);
+  assert.equal(mLf.source.parsedSha256, mCrlf.source.parsedSha256);
+  assert.equal(mLf.source.parsedSha256, mGz.source.parsedSha256);
+
+  await vB.load(mGz);
+  const eqRep = vB.restoreState(stateA);
+  assert.equal(eqRep.skipped.length, 0);
+  assert.deepEqual(vB.selection, { kind: "cell", origRow: 0, column: 3 });
+
+  // 6. Version mismatch (v1 or missing parsedIdentityVersion) -> identity-version-mismatch
+  const oldVerRep = vA.restoreState({
+    ...stateA,
+    source: { ...stateA.source, parsedIdentityVersion: 1 },
+  });
+  assert.ok(oldVerRep.skipped.some((s) => s.field === "selection" && s.reason === "identity-version-mismatch"));
+
+  const missingVerSnap = { ...stateA, source: { ...stateA.source } };
+  delete missingVerSnap.source.parsedIdentityVersion;
+  const missingVerRep = vA.restoreState(missingVerSnap);
+  assert.ok(missingVerRep.skipped.some((s) => s.field === "selection" && s.reason === "identity-version-mismatch"));
+
+  // 7. Conflicting metadata alongside matching parsedSha256 -> identity-conflict
+  const conflictRep = vA.restoreState({
+    ...stateA,
+    source: { ...stateA.source, blockIndex: 9 },
+  });
+  assert.ok(conflictRep.skipped.some((s) => s.field === "selection" && s.reason === "identity-conflict"));
+
+  // 8. Raw sha256 without blockIndex -> identity-unverified
+  await vA.load(mLf);
+  const rawNoBlockRep = vA.restoreState({
+    ...stateA,
+    source: {
+      format: "fasta",
+      rowCount: 2,
+      width: 6,
+      sha256: mLf.source.sha256,
+    },
+  });
+  assert.ok(rawNoBlockRep.skipped.some((s) => s.field === "selection" && s.reason === "identity-unverified"));
+
+  vA.dispose();
+  vB.dispose();
+});
+
+test("Round 2 P0-2: Track coordinate space x binding mode compatibility across validateTrack, SVG export, MCP, and ViewState restore", async () => {
+  // 1. Same biological sequence (ACDEFG) aligned with different gap columns in MSA A vs MSA B
+  const msaA = parseAlignment(">seq1\nACD-EFG\n>ref\nACDXEFG\n", { format: "fasta" });
+  const msaB = parseAlignment(">seq1\nAC-DEFG\n>ref\nACXDEFG\n", { format: "fasta" });
+  const seqSha = msaA.getRowSequenceIdentity(0).sha256;
+  assert.equal(seqSha, msaB.getRowSequenceIdentity(0).sha256);
+
+  // sequence-bound + residue validates and re-projects cleanly onto BOTH MSA A and MSA B
+  const seqResidueTrack = {
+    schemaVersion: 1,
+    id: "seq-res",
+    label: "Residue DMS",
+    binding: { coordinate: "residue", mode: "sequence-bound", sequenceSha256: seqSha },
+    provenance: { source: "assay" },
+    data: { kind: "marker", items: [{ position: 3, residue: "D", alt: "A" }] },
+  };
+  assert.equal(validateTrack(msaA, seqResidueTrack).valid, true);
+  assert.equal(validateTrack(msaB, seqResidueTrack).valid, true);
+
+  // sequence-bound + match WITHOUT alignment identity MUST BE REJECTED
+  const seqMatchNoAlignId = {
+    schemaVersion: 1,
+    id: "seq-match-bad",
+    label: "Ambiguous match track",
+    binding: { coordinate: "match", mode: "sequence-bound", sequenceSha256: seqSha },
+    provenance: { source: "assay" },
+    data: { kind: "scalar", points: [{ position: 3, value: 0.9 }] },
+  };
+  const rMatchBad = validateTrack(msaA, seqMatchNoAlignId);
+  assert.equal(rMatchBad.valid, false);
+  assert.equal(rMatchBad.errors[0].code, "IDENTITY_MISMATCH");
+
+  // sequence-bound + insertion-boundary WITHOUT alignment identity MUST BE REJECTED
+  const seqBoundaryNoAlignId = {
+    schemaVersion: 1,
+    id: "seq-ib-bad",
+    label: "Ambiguous boundary track",
+    binding: { coordinate: "insertion-boundary", mode: "sequence-bound", sequenceSha256: seqSha },
+    provenance: { source: "assay" },
+    data: { kind: "scalar", points: [{ position: 2, value: 0.5 }] },
+  };
+  const rIbBad = validateTrack(msaA, seqBoundaryNoAlignId);
+  assert.equal(rIbBad.valid, false);
+  assert.equal(rIbBad.errors[0].code, "IDENTITY_MISMATCH");
+
+  // sequence-bound + match WITH matching parsedSha256 passes on MSA A and fails on MSA B
+  const seqMatchWithAlignId = {
+    ...seqMatchNoAlignId,
+    id: "seq-match-ok",
+    binding: {
+      ...seqMatchNoAlignId.binding,
+      parsedIdentityVersion: 2,
+      parsedSha256: msaA.source.parsedSha256,
+    },
+  };
+  assert.equal(validateTrack(msaA, seqMatchWithAlignId).valid, true);
+  assert.equal(validateTrack(msaB, seqMatchWithAlignId).valid, false);
+
+  // SVG export rejects invalid sequence-bound match track identically to validateTrack
+  assert.throws(
+    () =>
+      renderFigureSvg(
+        msaA,
+        { schemaVersion: 1, tracks: ["seq-match-bad"] },
+        [seqMatchNoAlignId],
+      ),
+    (err) => err.code === "IDENTITY_MISMATCH",
+  );
+
+  // 2. MMseqs2 multi-block A3M: block 0 and block 1 share the EXACT SAME raw file SHA-256
+  const multiA3m = ">q0\nACDEFG\n>h0\nACggDEFG\0>q1\nMKLHTY\n>h1\nMKllLHTY\0";
+  const multiBytes = new TextEncoder().encode(multiA3m);
+  async function* once(bytes) {
+    yield bytes;
+  }
+  const blk0 = await parseAlignmentStream(once(multiBytes), { format: "a3m", blockIndex: 0, computeSha256: true });
+  const blk1 = await parseAlignmentStream(once(multiBytes), { format: "a3m", blockIndex: 1, computeSha256: true });
+  assert.equal(blk0.source.sha256, blk1.source.sha256);
+  assert.notEqual(blk0.source.parsedSha256, blk1.source.parsedSha256);
+
+  // source-bound match track with raw sourceSha256 ALONE is REJECTED on both blocks
+  const rawOnlyMatch = {
+    schemaVersion: 1,
+    id: "raw-only-match",
+    label: "Raw only",
+    binding: { coordinate: "match", mode: "source-bound", sourceSha256: blk0.source.sha256 },
+    provenance: { source: "test" },
+    data: { kind: "scalar", points: [{ position: 1, value: 1 }] },
+  };
+  assert.equal(validateTrack(blk0, rawOnlyMatch).valid, false);
+  assert.equal(validateTrack(blk0, rawOnlyMatch).errors[0].code, "IDENTITY_MISMATCH");
+
+  // source-bound insertion-boundary with complete raw contract (sha256 + format + blockIndex: 0) passes blk0, fails blk1
+  const fullRawBoundary = {
+    schemaVersion: 1,
+    id: "full-raw-ib",
+    label: "Full raw boundary",
+    binding: {
+      coordinate: "insertion-boundary",
+      mode: "source-bound",
+      sourceSha256: blk0.source.sha256,
+      sourceFormat: "a3m",
+      blockIndex: 0,
+    },
+    provenance: { source: "test" },
+    data: { kind: "scalar", points: [{ position: 2, value: 0.7 }] },
+  };
+  assert.equal(validateTrack(blk0, fullRawBoundary).valid, true);
+  assert.equal(validateTrack(blk1, fullRawBoundary).valid, false);
+  assert.equal(validateTrack(blk1, fullRawBoundary).errors[0].code, "IDENTITY_MISMATCH");
+
+  // source-bound with parsedSha256 passes blk0, fails blk1, and rejects unsupported parsedIdentityVersion
+  const parsedBoundMatch = {
+    schemaVersion: 1,
+    id: "parsed-match",
+    label: "Parsed bound",
+    binding: {
+      coordinate: "match",
+      mode: "source-bound",
+      parsedIdentityVersion: 2,
+      parsedSha256: blk0.source.parsedSha256,
+    },
+    provenance: { source: "test" },
+    data: { kind: "scalar", points: [{ position: 1, value: 0.8 }] },
+  };
+  assert.equal(validateTrack(blk0, parsedBoundMatch).valid, true);
+  assert.equal(validateTrack(blk1, parsedBoundMatch).valid, false);
+  assert.equal(
+    validateTrack(blk0, {
+      ...parsedBoundMatch,
+      binding: { ...parsedBoundMatch.binding, parsedIdentityVersion: 1 },
+    }).valid,
+    false,
+  );
+
+  // 3. ViewState cross-source restore ONLY reuses verified sequence-bound residue tracks
+  const vA = new ViewerController();
+  const vB = new ViewerController();
+  await vA.load(msaA);
+  await vB.load(msaB);
+
+  const localTrack = {
+    schemaVersion: 1,
+    id: "local-match",
+    label: "Local",
+    binding: { coordinate: "match", mode: "model-local" },
+    provenance: { source: "local" },
+    data: { kind: "scalar", points: [{ position: 1, value: 1 }] },
+  };
+  const sourceBoundResTrack = {
+    schemaVersion: 1,
+    id: "src-res",
+    label: "Source bound res",
+    binding: {
+      coordinate: "residue",
+      mode: "source-bound",
+      rowId: "r0",
+      parsedIdentityVersion: 2,
+      parsedSha256: msaA.source.parsedSha256,
+    },
+    provenance: { source: "src" },
+    data: { kind: "marker", items: [{ position: 3, residue: "D" }] },
+  };
+  vA.dispatch({ type: "track.add", track: seqResidueTrack });
+  vA.dispatch({ type: "track.add", track: localTrack });
+  vA.dispatch({ type: "track.add", track: sourceBoundResTrack });
+  vA.dispatch({ type: "track.add", track: seqMatchWithAlignId });
+
+  const crossRep = vB.restoreState(vA.exportState());
+  assert.deepEqual(
+    vB.externalTracks.map((t) => t.id),
+    ["seq-res"],
+  );
+  assert.ok(crossRep.applied.includes("tracks.external"));
+  assert.ok(crossRep.skipped.some((s) => s.field === "tracks.external[local-match]"));
+  assert.ok(crossRep.skipped.some((s) => s.field === "tracks.external[src-res]"));
+  assert.ok(crossRep.skipped.some((s) => s.field === "tracks.external[seq-match-ok]"));
+
+  vA.dispose();
+  vB.dispose();
+
+  // 4. MCP validate_track parity on multi-block file
+  const base = mkdtempSync(join(tmpdir(), "seqloom-mcp-p02-"));
+  const readDir = join(base, "in");
+  mkdirSync(readDir);
+  try {
+    const multiPath = join(readDir, "multi.a3m");
+    writeFileSync(multiPath, multiA3m, "utf8");
+    const server = new SeqLoomMcpServer({ sandbox: { allowRead: [readDir], allowWrite: [] } });
+
+    const mcpRawOnly = await server.callTool("validate_track", {
+      path: multiPath,
+      format: "a3m",
+      blockIndex: 0,
+      track: rawOnlyMatch,
+    });
+    assert.equal(mcpRawOnly.valid, false);
+    assert.equal(mcpRawOnly.errors[0].code, "IDENTITY_MISMATCH");
+
+    const mcpBlk0 = await server.callTool("validate_track", {
+      path: multiPath,
+      format: "a3m",
+      blockIndex: 0,
+      track: fullRawBoundary,
+    });
+    assert.equal(mcpBlk0.valid, true);
+
+    const mcpBlk1 = await server.callTool("validate_track", {
+      path: multiPath,
+      format: "a3m",
+      blockIndex: 1,
+      track: fullRawBoundary,
+    });
+    assert.equal(mcpBlk1.valid, false);
+    assert.equal(mcpBlk1.errors[0].code, "IDENTITY_MISMATCH");
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

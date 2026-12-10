@@ -172,7 +172,7 @@ SeqLoom/
 
 ### 4.2 三类标准 Track 模型
 
-支持 `scalar`（稠密或稀疏数值：pLDDT、SASA、ΔΔG）、`interval`（起止区间：DSSP 二级结构、Pfam 结构域，保留相邻片段身份）与 `marker`（位点与多突变记录，同位点保留多条不静默合并）。所有外部 Track 必须校验坐标边界、绑定行身份与 WT 残基一致性。
+支持 `scalar`（稠密或稀疏数值：pLDDT、SASA、ΔΔG）、`interval`（起止区间：DSSP 二级结构、Pfam 结构域，保留相邻片段身份）与 `marker`（位点与多突变记录，同位点保留多条不静默合并）。所有外部 Track 必须校验坐标边界、绑定模式与坐标系兼容性（`source-bound` 必须提供精确比对身份 `parsedSha256` v2 或完整原始契约 `sourceSha256 + sourceFormat + blockIndex`，绝不接受孤立原始 SHA；`sequence-bound` 仅对 `residue` 坐标可跨比对复用，若用于 `match` / `insertion-boundary` 必须同时提供匹配的精确比对身份）、绑定行身份与 WT 残基一致性。
 
 ### 4.3 三层矩阵着色体系
 
@@ -206,7 +206,7 @@ SeqLoom/
 
 ## 7. 面向任意 Harness 的极简接口
 
-- **TS/JS Viewer SDK**：`createViewer(container, { source })` 一行嵌入（默认启用真实 Web Worker，支持注入自定义 `worker` 或严格 CSP 下显式 `"none"` 回退）；通过精简可序列化 `dispatch(action)` / `subscribe(event)` 与宿主通信；程序化选区默认 `emit: false` 防循环；`ViewState@1` 持久化不含路径与 token，恢复科学选区/参考/外部 Track 强制校验 `parsedSha256` 或 `rawSha256 + format + blockIndex` 与坐标边界。
+- **TS/JS Viewer SDK**：`createViewer(container, { source })` 一行嵌入（默认启用真实 Web Worker，支持注入自定义 `worker` 或严格 CSP 下显式 `"none"` 回退）；通过精简可序列化 `dispatch(action)` / `subscribe(event)` 与宿主通信；程序化选区默认 `emit: false` 防循环；`ViewState@1` 持久化不含路径与 token，恢复科学选区/参考/外部 Track 强制校验版本化科学记录摘要 `parsedSha256`（`seqloom-record@2`，覆盖 format、blockIndex、dimensions、有序行 id/name/description、chainLengths/chainCardinality、embeddedTracks、match 矩阵与 CSR 插入）或完整原始契约 `sha256 + format + blockIndex`，区分 `source-identity-changed` / `identity-version-mismatch` / `identity-conflict` / `identity-unverified` 诊断；跨来源恢复时仅复用经 `sequenceSha256` 校验通过的 `sequence-bound` + `residue` Track。
 - **无状态 CLI（`seqloom`）**：`inspect` / `rows` / `resolve` / `stats` / `export`，支持文件、stdin 与 `.gz`，显式 A3M/FASTA 走单遍真流式（含 O(1) 内存增量 SHA-256），`auto`/Clustal/Stockholm 走有界内存流式输入（受 `maxBytes` 约束）；`stdout` 纯 JSON，`stderr` 仅日志，默认拒绝覆盖输出文件。
 - **可选标准 MCP Server（`seqloom mcp`）**：零依赖标准 MCP JSON-RPC 2.0 over stdio（支持 `2024-11-05` 与 `2025-03-26` 协议版本协商与 `notifications/cancelled` 取消），提供 6 个有界工具与完整 `TrackSpec@1`/`FigureSpec@1` JSON Schema；只读 LRU 缓存以强内容摘要 `rawSha256 + format + blockIndex` 为键（绝不单凭 `mtime + size` 判断），读取采用 `O_NOFOLLOW` FD，写入采用原子独占 `O_EXCL` / 临时文件原子 `rename`。应用级目录沙箱用于补充而非替代 OS/容器隔离。
 - **宿主集成**：Pi-Science Adapter 置于宿主仓库，无反向依赖，不阻塞 SeqLoom 独立发版。

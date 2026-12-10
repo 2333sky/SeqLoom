@@ -1,5 +1,5 @@
 import { SeqLoomError } from "../core/errors.ts";
-import { AlignmentModel, type Format } from "../core/model.ts";
+import { AlignmentModel, PARSED_IDENTITY_VERSION, type Format } from "../core/model.ts";
 import type { PaletteName } from "../core/palettes.ts";
 import {
   buildProjection,
@@ -676,6 +676,7 @@ export class ViewerController {
         ? {
             format: this.#model.source.format,
             sha256: this.#model.source.sha256,
+            parsedIdentityVersion: this.#model.source.parsedIdentityVersion,
             parsedSha256: this.#model.source.parsedSha256,
             blockIndex: this.#model.source.blockIndex,
             rowCount: this.#model.rowCount,
@@ -701,12 +702,15 @@ export class ViewerController {
 
   /**
    * Restores a ViewState@1 snapshot against the currently loaded model, returning
-   * precise applied / skipped / invalid diagnostics (v0.3 P0 #1):
+   * precise applied / skipped / invalid diagnostics (v0.3 P0-1 & P0-2):
    * - Visual preferences always apply safely.
-   * - Scientific selection, referenceRowId, and external tracks REQUIRE verified
-   *   cryptographic identity (parsedSha256, or raw sha256 + format + blockIndex);
-   *   missing digests or mismatched sources NEVER reuse stale selections or tracks.
-   * - Selection coordinates are strictly bounds-checked against model dimensions.
+   * - Scientific selection, referenceRowId, and record-bound tracks REQUIRE verified
+   *   `seqloom-record@2` identity (`parsedIdentityVersion === 2` + `parsedSha256`, or complete raw
+   *   contract `sha256 + format + blockIndex` with zero metadata conflict).
+   * - Old/missing digest versions report `identity-version-mismatch`; conflicting metadata reports
+   *   `identity-conflict`; missing digests report `identity-unverified`.
+   * - Across different alignments, ONLY `sequence-bound` `residue`-coordinate tracks passing
+   *   `validateTrack()` are eligible for reuse.
    */
   restoreState(snapshot: ViewStateV1): StateRestoreReport {
     const applied: string[] = [];
@@ -741,21 +745,45 @@ export class ViewerController {
       return { applied, skipped, invalid };
     }
 
-    // Strict identity verification: NEVER infer identity solely from rowCount/width!
     const m = this.#model;
-    let identityStatus: "verified" | "changed" | "unverified";
+    let identityStatus:
+      | "verified"
+      | "changed"
+      | "unverified"
+      | "version-mismatch"
+      | "conflict";
+
     if (!snapshot.source) {
       identityStatus = "unverified";
     } else if (snapshot.source.parsedSha256) {
-      identityStatus =
-        snapshot.source.parsedSha256.toLowerCase() === m.source.parsedSha256.toLowerCase()
-          ? "verified"
-          : "changed";
+      if (snapshot.source.parsedIdentityVersion !== PARSED_IDENTITY_VERSION) {
+        identityStatus = "version-mismatch";
+      } else if (snapshot.source.parsedSha256.toLowerCase() !== m.source.parsedSha256.toLowerCase()) {
+        identityStatus = "changed";
+      } else {
+        // parsedSha256 (seqloom-record@2) matches — verify declared metadata does not contradict it
+        const metaConflict =
+          snapshot.source.format !== m.source.format ||
+          snapshot.source.rowCount !== m.rowCount ||
+          snapshot.source.width !== m.width ||
+          (snapshot.source.blockIndex !== undefined && snapshot.source.blockIndex !== m.source.blockIndex);
+        identityStatus = metaConflict ? "conflict" : "verified";
+      }
     } else if (snapshot.source.sha256 && m.source.sha256) {
-      const sameRaw = snapshot.source.sha256.toLowerCase() === m.source.sha256.toLowerCase();
-      const sameFormat = snapshot.source.format === m.source.format;
-      const sameBlock = (snapshot.source.blockIndex ?? 0) === m.source.blockIndex;
-      identityStatus = sameRaw && sameFormat && sameBlock ? "verified" : "changed";
+      if (snapshot.source.blockIndex === undefined) {
+        // Raw sha256 without blockIndex cannot distinguish multi-block files
+        identityStatus = "unverified";
+      } else {
+        const sameRaw = snapshot.source.sha256.toLowerCase() === m.source.sha256.toLowerCase();
+        const sameFormat = snapshot.source.format === m.source.format;
+        const sameBlock = snapshot.source.blockIndex === m.source.blockIndex;
+        const sameDims = snapshot.source.rowCount === m.rowCount && snapshot.source.width === m.width;
+        if (sameRaw && sameFormat && sameBlock && !sameDims) {
+          identityStatus = "conflict";
+        } else {
+          identityStatus = sameRaw && sameFormat && sameBlock ? "verified" : "changed";
+        }
+      }
     } else if (
       snapshot.source.format !== m.source.format ||
       snapshot.source.rowCount !== m.rowCount ||
@@ -764,30 +792,38 @@ export class ViewerController {
     ) {
       identityStatus = "changed";
     } else {
-      // Dimensions match, but no verifiable cryptographic digest exists -> refuse silent reuse!
       identityStatus = "unverified";
     }
 
     if (identityStatus !== "verified") {
-      const reason = identityStatus === "changed" ? "source-identity-changed" : "identity-unverified";
+      const reasonMap: Record<Exclude<typeof identityStatus, "verified">, string> = {
+        changed: "source-identity-changed",
+        unverified: "identity-unverified",
+        "version-mismatch": "identity-version-mismatch",
+        conflict: "identity-conflict",
+      };
+      const reason = reasonMap[identityStatus];
       if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason });
       if (snapshot.selection) skipped.push({ field: "selection", reason });
       if (snapshot.tracks.external.length > 0) {
-        // Sequence-bound tracks with explicit sequenceSha256 may still be validated independently
+        // Cross-source restore: ONLY sequence-bound residue tracks with verified sequenceSha256 are eligible (P0-2)
         let appliedAnyTrack = false;
         const kept: TrackSpec[] = [];
         for (const track of snapshot.tracks.external) {
-          if (track.binding.sequenceSha256) {
+          const isPortableSeqResidue =
+            track.binding.coordinate === "residue" &&
+            typeof track.binding.sequenceSha256 === "string" &&
+            track.binding.mode !== "model-local" &&
+            track.binding.mode !== "source-bound";
+          if (isPortableSeqResidue) {
             const check = validateTrack(m, track);
             if (check.valid) {
               kept.push(track);
               appliedAnyTrack = true;
-            } else {
-              skipped.push({ field: `tracks.external[${track.id}]`, reason });
+              continue;
             }
-          } else {
-            skipped.push({ field: `tracks.external[${track.id}]`, reason });
           }
+          skipped.push({ field: `tracks.external[${track.id}]`, reason });
         }
         this.#externalTracks = kept;
         if (appliedAnyTrack) applied.push("tracks.external");

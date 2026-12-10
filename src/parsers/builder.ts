@@ -2,6 +2,7 @@ import { isResidueCode } from "../core/alphabet.ts";
 import { SeqLoomError, type Diagnostic } from "../core/errors.ts";
 import {
   AlignmentModel,
+  PARSED_IDENTITY_VERSION,
   chooseSlabShift,
   type Format,
   type InsertionStore,
@@ -289,11 +290,32 @@ export class AlignmentBuilder {
       totalInsertions: this.#insCount,
     };
 
-    // Always compute deterministic ParsedAlignmentIdentity SHA-256 over parsed semantics
+    // Compute deterministic `seqloom-record@2` ParsedAlignmentIdentity SHA-256 (P0-1):
+    // Covers format, blockIndex, dimensions, ordered row id/name/description, ColabFold chainLengths
+    // & chainCardinality, canonical embeddedTracks, match matrix slabs, and CSR insertions.
     const hasher = new Sha256();
+    const feedStr = (s: string): void => {
+      hasher.updateString(`${s.length}:${s}|`);
+    };
     hasher.updateString(
-      `seqloom-parsed@1|${this.#format}|b${this.#blockIndex}|${this.#rowCount}x${this.#width}|ins${this.#insCount}|`,
+      `seqloom-record@${PARSED_IDENTITY_VERSION}|${this.#format}|b${this.#blockIndex}|${this.#rowCount}x${this.#width}|ins${this.#insCount}|`,
     );
+    // Ordered scientific row identities (length-prefixed to prevent delimiter collision)
+    for (let i = 0; i < this.#rows.length; i++) {
+      const r = this.#rows[i];
+      feedStr(r.id);
+      feedStr(r.name);
+      feedStr(r.description);
+    }
+    // Multimer chain metadata
+    feedStr(this.#chainLengths ? this.#chainLengths.join(",") : "");
+    feedStr(this.#chainCardinality ? this.#chainCardinality.join(",") : "");
+    // Embedded tracks (e.g., Stockholm SS_cons / GR SS)
+    hasher.updateString(`tracks:${this.#embeddedTracks.length}|`);
+    for (const track of this.#embeddedTracks) {
+      feedStr(canonicalJson(track));
+    }
+    // Match matrix slabs + CSR insertion store
     for (const slab of this.#slabs) hasher.update(slab);
     hasher.update(new Uint8Array(insertions.rowPtr.buffer, insertions.rowPtr.byteOffset, insertions.rowPtr.byteLength));
     hasher.update(new Uint8Array(insertions.afterCol.buffer, insertions.afterCol.byteOffset, insertions.afterCol.byteLength));
@@ -305,6 +327,7 @@ export class AlignmentBuilder {
       source: {
         format: this.#format,
         sha256: this.#sha256,
+        parsedIdentityVersion: PARSED_IDENTITY_VERSION,
         parsedSha256,
         blockIndex: this.#blockIndex,
         byteLength: this.#byteLength,
@@ -322,4 +345,23 @@ export class AlignmentBuilder {
       diagnostics: this.#diagnostics,
     });
   }
+}
+
+/** Deterministic key-sorted JSON serialization for hashing embedded TrackSpecs. */
+function canonicalJson(val: unknown): string {
+  if (val === null || typeof val !== "object") return JSON.stringify(val);
+  if (ArrayBuffer.isView(val)) {
+    return JSON.stringify(Array.from(val as unknown as ArrayLike<number>));
+  }
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  const obj = val as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  const parts: string[] = [];
+  for (const k of keys) {
+    if (obj[k] === undefined) continue;
+    parts.push(`${JSON.stringify(k)}:${canonicalJson(obj[k])}`);
+  }
+  return `{${parts.join(",")}}`;
 }

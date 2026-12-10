@@ -24,6 +24,7 @@ export { Sha256, sha256Bytes, sha256String } from "./sha256.ts";
 export {
   AlignmentModel,
   MAX_SLAB_ROWS,
+  PARSED_IDENTITY_VERSION,
   SLAB_MASK,
   SLAB_ROWS,
   SLAB_SHIFT,

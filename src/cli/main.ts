@@ -193,6 +193,7 @@ export async function runCli(argv: string[]): Promise<number> {
         totalInsertions: model.totalInsertions,
         byteLength: model.source.byteLength,
         sha256: model.source.sha256 ?? null,
+        parsedIdentityVersion: model.source.parsedIdentityVersion,
         parsedSha256: model.source.parsedSha256,
         blockIndex: model.source.blockIndex,
         chainLengths: model.source.chainLengths ?? null,

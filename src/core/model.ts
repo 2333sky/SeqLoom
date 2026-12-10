@@ -40,14 +40,18 @@ export interface SequenceIdentity {
   readonly length: number;
 }
 
+export const PARSED_IDENTITY_VERSION = 2 as const;
+
 export interface SourceMeta {
   readonly format: Format;
   /** Raw input byte SHA-256 digest (when computed or provided). */
   readonly sha256?: string;
+  /** Schema version of `parsedSha256` canonical record identity (currently 2: `seqloom-record@2`). */
+  readonly parsedIdentityVersion: typeof PARSED_IDENTITY_VERSION;
   /**
-   * Always-available deterministic SHA-256 of the parsed alignment semantics
-   * (format + blockIndex + dimensions + match matrix + CSR insertions).
-   * Distinguishes different blocks, formats, or content even when raw sha256 is absent.
+   * Always-available deterministic SHA-256 of the complete parsed scientific record identity
+   * (`seqloom-record@2`: format, blockIndex, dimensions, ordered row id/name/description,
+   * ColabFold chainLengths/chainCardinality, embeddedTracks, match matrix slabs, and CSR insertions).
    */
   readonly parsedSha256: string;
   /** 0-based parsed alignment block index (relevant for MMseqs2 \0 multi-block A3M). */
