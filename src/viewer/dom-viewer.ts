@@ -1,4 +1,4 @@
-import type { PaletteName } from "../core/palettes.ts";
+import { resolveCellColor, type PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
 import type { FigureSpec } from "../export/figure-spec.ts";
 import { injectPngPhysChunk } from "../export/png.ts";
@@ -10,16 +10,17 @@ import { TracksCanvasRenderer, type TrackBandRenderSpec } from "../renderer/trac
 import type { WorkerPortLike } from "../worker/protocol.ts";
 import { ViewerController } from "./controller.ts";
 import { resolveI18n, type I18nDictionary } from "./i18n.ts";
-import type {
-  CreateViewerOptions,
-  PresentationMode,
-  StateRestoreReport,
-  ThemeMode,
-  ThemeTokens,
-  ViewStateV1,
-  ViewerAction,
-  ViewerFeatures,
-  ViewerListener,
+import {
+  resolvePresentationForWidth,
+  type CreateViewerOptions,
+  type PresentationMode,
+  type StateRestoreReport,
+  type ThemeMode,
+  type ThemeTokens,
+  type ViewStateV1,
+  type ViewerAction,
+  type ViewerFeatures,
+  type ViewerListener,
 } from "./types.ts";
 
 export interface SeqLoomViewerInstance {
@@ -35,268 +36,114 @@ export interface SeqLoomViewerInstance {
   dispose(): void;
 }
 
-const PALETTES: readonly PaletteName[] = [
-  "clustal",
-  "clustalx",
-  "taylor",
-  "zappo",
-  "hydrophobicity",
-  "charge",
-  "polarity",
-  "conservation",
-  "identity",
-  "blosum62",
-  "monochrome",
+const GUTTER_W = 176;
+const RULER_H = 24;
+const MONO = "ui-monospace,SFMono-Regular,Menlo,monospace";
+
+const PALETTES =
+  "Clustal,ClustalX,Taylor,Zappo,Hydrophobicity,Charge,Polarity,Conservation,Identity,BLOSUM62,Monochrome".split(",");
+
+const TRACK_IDS = ["logo", "conservation", "coverage", "insertion"] as const;
+
+const SORTS: readonly [RowSortMode, string][] = [
+  ["original", "Original"],
+  ["identity-desc", "Identity ↓"],
+  ["coverage-desc", "Coverage ↓"],
+  ["name-asc", "Name A→Z"],
 ];
 
-const SORTS: readonly { value: RowSortMode; label: string }[] = [
-  { value: "original", label: "Original" },
-  { value: "identity-desc", label: "Identity ↓" },
-  { value: "coverage-desc", label: "Coverage ↓" },
-  { value: "name-asc", label: "Name A–Z" },
-];
+const KEY_MOVES: Record<string, readonly [number, number]> = {
+  ArrowRight: [0, 1],
+  ArrowLeft: [0, -1],
+  ArrowDown: [1, 0],
+  ArrowUp: [-1, 0],
+  PageDown: [15, 0],
+  PageUp: [-15, 0],
+  Home: [0, -1e5],
+  End: [0, 1e5],
+};
 
-const VIEWER_STYLES = `
-:host, .sl-root {
-  --sl-bg: #ffffff;
-  --sl-surface: #f8fafc;
-  --sl-text: #0f172a;
-  --sl-muted: #475569;
-  --sl-border: #cbd5e1;
-  --sl-accent: #2563eb;
-  --sl-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --sl-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-height: 320px;
-  background: var(--sl-bg);
-  color: var(--sl-text);
-  font-family: var(--sl-font-sans);
-  font-size: 12px;
-  box-sizing: border-box;
-  border: 1px solid var(--sl-border);
-  border-radius: 6px;
-  overflow: hidden;
-  user-select: none;
-}
-.sl-root[data-theme="dark"] {
-  --sl-bg: #0f172a;
-  --sl-surface: #1e293b;
-  --sl-text: #f8fafc;
-  --sl-muted: #94a3b8;
-  --sl-border: #334155;
-  --sl-accent: #60a5fa;
-}
-.sl-root * { box-sizing: border-box; }
-.sl-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  background: var(--sl-surface);
-  border-bottom: 1px solid var(--sl-border);
-  flex-wrap: wrap;
-}
-.sl-brand { font-weight: 700; font-size: 13px; letter-spacing: -0.01em; margin-right: 4px; }
-.sl-badge {
-  font-family: var(--sl-font-mono);
-  font-size: 11px;
-  color: var(--sl-muted);
-  padding: 2px 6px;
-  border: 1px solid var(--sl-border);
-  border-radius: 4px;
-}
-.sl-spacer { flex: 1; }
-.sl-btn {
-  background: var(--sl-bg);
-  color: var(--sl-text);
-  border: 1px solid var(--sl-border);
-  border-radius: 4px;
-  padding: 3px 8px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.sl-btn:hover { border-color: var(--sl-accent); }
-.sl-btn-primary { background: var(--sl-accent); color: #ffffff; border-color: var(--sl-accent); }
-.sl-select, .sl-input {
-  background: var(--sl-bg);
-  color: var(--sl-text);
-  border: 1px solid var(--sl-border);
-  border-radius: 4px;
-  padding: 3px 6px;
-  font-size: 11px;
-}
-.sl-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  position: relative;
-  overflow: hidden;
-}
-.sl-sidebar {
-  width: 224px;
-  flex-shrink: 0;
-  background: var(--sl-surface);
-  border-right: 1px solid var(--sl-border);
-  padding: 10px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.sl-sidebar[hidden] { display: none; }
-.sl-field { display: flex; flex-direction: column; gap: 4px; }
-.sl-field label { font-size: 11px; font-weight: 600; color: var(--sl-muted); }
-.sl-check-row { display: flex; align-items: center; gap: 6px; font-size: 11px; }
-.sl-center {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  overflow: hidden;
-}
-.sl-minimap-bar {
-  height: 34px;
-  border-bottom: 1px solid var(--sl-border);
-  background: var(--sl-surface);
-  padding: 3px 8px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.sl-minimap-bar[hidden] { display: none; }
-.sl-minimap-canvas { width: 100%; height: 26px; cursor: pointer; border-radius: 3px; border: 1px solid var(--sl-border); }
-.sl-tracks-row {
-  display: flex;
-  border-bottom: 1px solid var(--sl-border);
-  background: var(--sl-surface);
-}
-.sl-tracks-labels {
-  width: 148px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--sl-border);
-  font-size: 10px;
-  color: var(--sl-muted);
-  display: flex;
-  flex-direction: column;
-}
-.sl-track-label-item {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  padding-right: 8px;
-  border-bottom: 1px solid var(--sl-border);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sl-tracks-canvas-wrap { flex: 1; min-width: 0; overflow: hidden; }
-.sl-ruler-row {
-  height: 20px;
-  display: flex;
-  border-bottom: 1px solid var(--sl-border);
-  background: var(--sl-surface);
-}
-.sl-ruler-corner {
-  width: 148px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--sl-border);
-  font-size: 10px;
-  color: var(--sl-muted);
-  display: flex;
-  align-items: center;
-  padding-left: 8px;
-  font-weight: 600;
-}
-.sl-ruler-canvas-wrap { flex: 1; min-width: 0; overflow: hidden; }
-.sl-matrix-row {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  position: relative;
-  overflow: hidden;
-}
-.sl-seq-names {
-  width: 148px;
-  flex-shrink: 0;
-  border-right: 1px solid var(--sl-border);
-  background: var(--sl-surface);
-  overflow: hidden;
-  position: relative;
-}
-.sl-viewport-stage {
-  flex: 1;
-  min-width: 0;
-  position: relative;
-  overflow: hidden;
-  outline: none;
-  cursor: crosshair;
-}
-.sl-viewport-stage:focus-visible { box-shadow: inset 0 0 0 2px var(--sl-accent); }
-.sl-canvas-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
-.sl-overlay-layer { pointer-events: none; }
-.sl-empty {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--sl-muted);
-  padding: 24px;
-  text-align: center;
-}
-.sl-inspector {
-  width: 256px;
-  flex-shrink: 0;
-  background: var(--sl-surface);
-  border-left: 1px solid var(--sl-border);
-  padding: 10px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  user-select: text;
-}
-.sl-inspector[hidden] { display: none; }
-.sl-root[data-presentation="compact"] .sl-body { flex-direction: column; }
-.sl-root[data-presentation="compact"] .sl-sidebar { display: none; }
-.sl-root[data-presentation="compact"] .sl-inspector {
-  width: 100%;
-  max-height: 190px;
-  border-left: none;
-  border-top: 1px solid var(--sl-border);
-}
-.sl-root[data-presentation="embedded"] .sl-sidebar { display: none; }
-.sl-kv { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; padding: 2px 0; border-bottom: 1px dashed var(--sl-border); }
-.sl-kv-k { color: var(--sl-muted); }
-.sl-kv-v { font-family: var(--sl-font-mono); font-weight: 600; word-break: break-all; }
-.sl-ins-list { display: flex; flex-direction: column; gap: 3px; font-family: var(--sl-font-mono); font-size: 11px; }
-.sl-ins-item { padding: 3px 5px; border: 1px solid var(--sl-border); border-radius: 3px; background: var(--sl-bg); word-break: break-all; }
-.sl-error-banner {
-  background: #fef2f2;
-  color: #991b1b;
-  border-bottom: 1px solid #fecaca;
-  padding: 5px 10px;
-  font-size: 11px;
-}
-.sl-error-banner[hidden] { display: none; }
-`;
+// Crisp integer-grid 16x16 linear SVG icons (stroke-width 1.5, zero external assets)
+const TRAY = "M3 11v2h10v-2M8 3v6";
+const BOX = "M2 3h12v10H2Z";
+const I_BRAND = "M2 4h12M2 8h7M2 12h12M12 7v2";
+const I_OPEN = `${TRAY}M5 6l3-3 3 3`;
+const I_MINUS = "M4 8h8";
+const I_PLUS = "M8 4v8M4 8h8";
+const I_MOON = "M12 10A5 5 0 1 1 6 4a4 4 0 0 0 6 6Z";
+const I_SUN = "M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5";
+const I_PANELL = `${BOX}M6 3v10`;
+const I_PANELR = `${BOX}M10 3v10`;
+const I_DL = `${TRAY}M5 7l3 3 3-3`;
+const I_FIND = "M7 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM13 13l-3-3";
 
-function applyThemeTokens(el: HTMLElement, tokens?: ThemeTokens): void {
+function icon(d: string): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const s = document.createElementNS(ns, "svg");
+  const p = document.createElementNS(ns, "path");
+  s.setAttribute("viewBox", "0 0 16 16");
+  s.setAttribute("aria-hidden", "true");
+  p.setAttribute("d", d);
+  s.append(p);
+  return s;
+}
+
+// Canvas2D palette tuples: [bg, trackBg, text, muted, tick, border, accent, wash, selFill, hoverFill, rowHover, ins]
+const CANVAS_LIGHT = "#fff,#fafaf9,#171717,#737373,#1717172e,#17171717,#0f766e,#0f766e14,#0f766e1f,#0f766e0f,#17171709,#d97706".split(",");
+const CANVAS_DARK = "#141415,#141415,#ededed,#7c7c84,#ededed2e,#ededed17,#2dd4bf,#2dd4bf1a,#2dd4bf24,#2dd4bf14,#ffffff0a,#f59e0b".split(",");
+type CanvasColors = readonly string[];
+
+const VIEWER_STYLES =
+  `:host,.sl-root{--sl-bg:#fff;--sl-surface:#f7f7f6;--sl-text:#171717;--sl-muted:#737373;--sl-border:#17171717;--sl-accent:#0f766e;--r:#fff;--h:#efefec;--t2:#525252;--bs:#17171729;--as:#0f766e1a;--sl-font-sans:system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;--sl-font-mono:${MONO};color-scheme:light;display:flex;flex-direction:column;width:100%;height:100%;background:var(--sl-bg);color:var(--sl-text);font:12px/1.45 var(--sl-font-sans);font-variant-numeric:tabular-nums;border:1px solid var(--sl-border);border-radius:10px;overflow:hidden;user-select:none}` +
+  `.sl-root[data-theme=dark]{color-scheme:dark;--sl-bg:#141415;--sl-surface:#0f0f10;--sl-text:#ededed;--sl-muted:#7c7c84;--sl-border:#ededed17;--sl-accent:#2dd4bf;--r:#1c1c1f;--h:#252529;--t2:#a1a1a6;--bs:#ededed29;--as:#2dd4bf1f}` +
+  `.sl-root *{box-sizing:border-box}.sl-root [hidden]{display:none!important}.sl-root svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}` +
+  `.sl-brand svg{width:16px;height:16px;color:var(--sl-accent)}.sl-seg svg,.sl-search svg,.sl-export svg{width:13px;height:13px}` +
+  `.sl-col{display:flex;flex-direction:column}.sl-row{display:flex;align-items:center}.sl-surf{background:var(--sl-surface)}.sl-bb{border-bottom:1px solid var(--sl-border)}` +
+  `.sl-mono{font-family:var(--sl-font-mono)}.sl-cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sl-muted{color:var(--sl-muted);font-size:11px}` +
+  `.sl-card{background:var(--r);border:1px solid var(--sl-border);border-radius:8px}` +
+  `.sl-toolbar{gap:8px;min-height:44px;padding:6px 12px;flex-wrap:wrap}.sl-brand{gap:7px;font-size:14px;font-weight:600;margin-right:4px}` +
+  `.sl-toolbar>span:nth-child(2){padding-left:8px;border-left:1px solid var(--sl-border)}.sl-spacer{flex:1}` +
+  `.sl-btn,.sl-root select,.sl-root input[type=text]{height:28px;background:var(--r);color:var(--sl-text);border:1px solid var(--bs);border-radius:6px;font:inherit;font-weight:500}` +
+  `.sl-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;cursor:pointer;white-space:nowrap}.sl-btn:hover,.sl-check:hover{background:var(--h)}` +
+  `.sl-btn:focus-visible,.sl-root select:focus-visible,.sl-root input:focus-visible,.sl-stage:focus-visible{outline:2px solid var(--sl-accent);outline-offset:-1px}` +
+  `.sl-icon{width:28px;padding:0;color:var(--t2)}.sl-icon:hover{color:var(--sl-text)}.sl-btn[data-active=true]{background:var(--as);border-color:transparent;color:var(--sl-accent)}` +
+  `.sl-primary{background:var(--sl-text);color:var(--sl-bg);border-color:transparent}.sl-primary:hover{opacity:.9;background:var(--sl-text)}` +
+  `.sl-seg{height:28px;background:var(--r);border:1px solid var(--bs);border-radius:6px;overflow:hidden}.sl-seg .sl-btn{height:26px;border:0;border-radius:0;background:0}.sl-seg .sl-btn+.sl-btn{border-left:1px solid var(--sl-border)}.sl-zoom{min-width:44px;padding:0 6px;color:var(--t2);font-size:11px}` +
+  `.sl-root select,.sl-root input[type=text]{padding:0 8px;font-weight:400}.sl-root select{cursor:pointer}.sl-root select:hover,.sl-root input[type=text]:hover{border-color:var(--sl-muted)}` +
+  `.sl-search{position:relative}.sl-search svg{position:absolute;left:8px;color:var(--sl-muted);pointer-events:none}.sl-root .sl-search input{width:100%;padding-left:28px}` +
+  `.sl-body,.sl-matrix{flex:1;min-height:0;display:flex;position:relative;overflow:hidden}` +
+  `.sl-sidebar{width:228px;flex-shrink:0;border-right:1px solid var(--sl-border);padding:12px;overflow-y:auto;gap:16px}` +
+  `.sl-sidebar section{gap:8px}.sl-sidebar h3{margin:0;font-weight:500}.sl-sidebar .sl-col{gap:4px}.sl-sidebar label{font-size:11px;font-weight:500;color:var(--t2)}.sl-sidebar select,.sl-sidebar input[type=text]{width:100%}` +
+  `.sl-check{gap:8px;height:24px;padding:0 4px;border-radius:6px;cursor:pointer;font-size:12px!important;color:var(--sl-text)!important}.sl-check input{accent-color:var(--sl-accent);width:14px;height:14px;margin:0;cursor:pointer}` +
+  `.sl-export{margin-top:auto;padding-top:12px;border-top:1px solid var(--sl-border)}.sl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}` +
+  `.sl-center{flex:1;min-width:0;position:relative;overflow:hidden;background:var(--sl-bg)}` +
+  `.sl-minimap{height:36px;padding:5px 12px}.sl-minimap canvas{width:100%;height:24px;cursor:pointer;border:1px solid var(--sl-border);border-radius:4px;background:var(--sl-bg)}` +
+  `.sl-tracks,.sl-ruler{display:flex}.sl-ruler{height:${RULER_H}px}.sl-gutter{width:${GUTTER_W}px;flex-shrink:0;border-right:1px solid var(--sl-border)}` +
+  `.sl-tracks .sl-gutter>div{justify-content:flex-end;padding:0 10px 0 8px}.sl-tracks .sl-gutter>div:last-child,.sl-kv:last-child{border-bottom:0}.sl-ruler .sl-gutter{font-weight:500;padding:0 10px}` +
+  `.sl-tracks>div:last-child,.sl-ruler>div:last-child,.sl-stage{flex:1;min-width:0;overflow:hidden}.sl-matrix .sl-gutter{overflow:hidden;position:relative}.sl-stage{position:relative;outline:none;cursor:crosshair}` +
+  `.sl-stage canvas{position:absolute;inset:0;width:100%;height:100%}.sl-stage canvas:nth-child(2){pointer-events:none}` +
+  `.sl-empty{position:absolute;inset:0;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center;background:var(--sl-bg)}.sl-empty strong{font-size:13px;color:var(--sl-text)}` +
+  `.sl-status{height:26px;flex-shrink:0;justify-content:space-between;gap:12px;padding:0 12px;border-top:1px solid var(--sl-border)}.sl-status>span:first-child{color:var(--t2)}.sl-status>span:last-child{display:inline-flex;flex-shrink:0;gap:10px}` +
+  `.sl-status kbd{font:10px/1 var(--sl-font-mono);padding:2px 4px;border-radius:4px;background:var(--r);border:1px solid var(--bs);color:var(--t2);margin-right:3px}` +
+  `.sl-inspector{width:268px;flex-shrink:0;border-left:1px solid var(--sl-border);padding:12px;overflow-y:auto;gap:12px;user-select:text}` +
+  `.sl-head,.sl-ins{justify-content:space-between;gap:8px}.sl-inspector p{margin:4px 0 0}` +
+  `.sl-spec{gap:10px;padding:10px}.sl-swatch{width:36px;height:36px;flex-shrink:0;justify-content:center;border-radius:6px;border:1px solid var(--sl-border);font:600 18px/1 var(--sl-font-mono)}.sl-spec>div:last-child{min-width:0;flex:1;gap:2px}` +
+  `.sl-metric{padding:8px 10px;gap:4px}.sl-metric strong{font-size:15px}.sl-bar{height:3px;border-radius:2px;background:var(--sl-border);overflow:hidden}.sl-bar>i{display:block;height:100%;background:var(--sl-accent)}` +
+  `.sl-kv{justify-content:space-between;gap:8px;padding:6px 0}.sl-kv>span:last-child{font-weight:500}` +
+  `.sl-ins{padding:5px 8px;font-size:11px;border-radius:6px}.sl-ins>span:first-child{color:var(--t2);min-width:0}.sl-ins>code{flex-shrink:0;font:600 11px/1.3 var(--sl-font-mono);color:var(--sl-accent);background:var(--as);padding:1px 6px;border-radius:4px}` +
+  `[data-presentation=compact] .sl-body{flex-direction:column}[data-presentation=compact] .sl-sidebar,[data-presentation=compact] .sl-status>span:last-child,[data-presentation=embedded] .sl-sidebar{display:none}` +
+  `[data-presentation=compact] .sl-inspector{width:100%;max-height:210px;border-left:0;border-top:1px solid var(--sl-border)}` +
+  `.sl-error-banner{background:#fef2f2;color:#991b1b;border-bottom:1px solid #fecaca;padding:6px 12px}[data-theme=dark] .sl-error-banner{background:#dc262624;color:#fca5a5;border-bottom-color:#dc262640}`;
+
+const TOKEN_PAIRS = "bg,surface,text,muted,border,accent,fontMono:font-mono,fontSans:font-sans".split(",");
+
+function applyThemeTokens(node: HTMLElement, tokens?: ThemeTokens): void {
   if (!tokens) return;
-  if (tokens.bg) el.style.setProperty("--sl-bg", tokens.bg);
-  if (tokens.surface) el.style.setProperty("--sl-surface", tokens.surface);
-  if (tokens.text) el.style.setProperty("--sl-text", tokens.text);
-  if (tokens.muted) el.style.setProperty("--sl-muted", tokens.muted);
-  if (tokens.border) el.style.setProperty("--sl-border", tokens.border);
-  if (tokens.accent) el.style.setProperty("--sl-accent", tokens.accent);
-  if (tokens.fontMono) el.style.setProperty("--sl-font-mono", tokens.fontMono);
-  if (tokens.fontSans) el.style.setProperty("--sl-font-sans", tokens.fontSans);
+  for (const entry of TOKEN_PAIRS) {
+    const [k, css] = entry.split(":");
+    const v = tokens[k as keyof ThemeTokens];
+    if (v) node.style.setProperty(`--sl-${css ?? k}`, v);
+  }
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -310,6 +157,49 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+function mkBtn(
+  cls: string,
+  ic: string | null,
+  label: string | null,
+  title: string | null,
+  onClick: () => void,
+): HTMLButtonElement {
+  const b = el("button", cls);
+  b.type = "button";
+  if (title) {
+    b.title = title;
+    if (!label) b.setAttribute("aria-label", title);
+  }
+  if (ic) b.append(icon(ic));
+  if (label) b.append(label);
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function mkField(label: string, control: HTMLElement): HTMLDivElement {
+  const f = el("div", "sl-col");
+  f.append(el("label", "", label), control);
+  return f;
+}
+
+function sizeCanvas(c: HTMLCanvasElement, w: number, h: number, dpr: number, setStyle = true): void {
+  c.width = Math.round(w * dpr);
+  c.height = Math.round(h * dpr);
+  if (setStyle) {
+    c.style.width = `${w}px`;
+    c.style.height = `${h}px`;
+  }
+}
+
+function fillSelect(sel: HTMLSelectElement, entries: readonly (readonly [string, string])[]): void {
+  sel.textContent = "";
+  for (const [v, l] of entries) {
+    const o = el("option", "", l);
+    o.value = v;
+    sel.append(o);
+  }
+}
+
 /**
  * Mounts an interactive, framework-agnostic SeqLoom Viewer into `container`.
  * Supports Studio 3-column, Embedded, Compact, and Auto layouts on a single Controller.
@@ -319,6 +209,7 @@ export function createViewer(
   options: CreateViewerOptions = {},
 ): SeqLoomViewerInstance {
   const dict: I18nDictionary = resolveI18n(options.locale ?? "en", options.i18n);
+  const isZh = options.locale === "zh";
   const features: Required<ViewerFeatures> = {
     filePicker: options.features?.filePicker ?? true,
     sidebar: options.features?.sidebar ?? true,
@@ -328,8 +219,6 @@ export function createViewer(
     tracks: options.features?.tracks ?? true,
   };
 
-  // Resolve real Web Worker (P0 #4): supports injected port/factory, embedded offline Studio blob worker,
-  // module worker, or explicit "none" / CSP fallback (controller.workerActive reflects truth).
   let workerPort: WorkerPortLike | null = null;
   let ownsWorker = true;
   let workerBlobUrl: string | null = null;
@@ -338,7 +227,6 @@ export function createViewer(
     workerPort = null;
   } else if (typeof options.worker === "function") {
     workerPort = options.worker();
-    ownsWorker = true;
   } else if (options.worker !== undefined) {
     workerPort = options.worker;
     ownsWorker = false;
@@ -348,7 +236,6 @@ export function createViewer(
       try {
         workerBlobUrl = URL.createObjectURL(new Blob([embeddedSrc], { type: "text/javascript" }));
         workerPort = new Worker(workerBlobUrl) as unknown as WorkerPortLike;
-        ownsWorker = true;
       } catch {
         if (workerBlobUrl) URL.revokeObjectURL(workerBlobUrl);
         workerBlobUrl = null;
@@ -359,7 +246,6 @@ export function createViewer(
         workerPort = new Worker(new URL("../worker/entry.js", import.meta.url), {
           type: "module",
         }) as unknown as WorkerPortLike;
-        ownsWorker = true;
       } catch {
         workerPort = null;
       }
@@ -376,265 +262,239 @@ export function createViewer(
     dpr: typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1,
   });
 
+  const vp = controller.viewport;
+  const disp = (a: ViewerAction) => controller.dispatch(a);
   const matrixRenderer = new MatrixCanvasRenderer();
   const overlayRenderer = new OverlayCanvasRenderer();
   const tracksRenderer = new TracksCanvasRenderer();
   const minimapRenderer = new MinimapCanvasRenderer();
 
-  // Style injection (scoped once inside container or ShadowRoot)
-  const styleEl = document.createElement("style");
-  styleEl.textContent = VIEWER_STYLES;
-
+  const styleEl = el("style", "", VIEWER_STYLES);
   const root = el("div", "sl-root");
+  root.setAttribute("lang", isZh ? "zh-Hans" : "en");
   applyThemeTokens(root, options.themeTokens);
 
-  // Error banner
   const errorBanner = el("div", "sl-error-banner");
   errorBanner.hidden = true;
 
   // Toolbar
-  const toolbar = el("div", "sl-toolbar");
-  const brand = el("span", "sl-brand", dict.title);
-  const statsBadge = el("span", "sl-badge", dict.noAlignment);
+  const toolbar = el("div", "sl-row sl-surf sl-bb sl-toolbar");
+  const brand = el("span", "sl-row sl-brand");
+  brand.append(icon(I_BRAND), dict.title);
+  const statsBadge = el("span", "sl-muted sl-mono", dict.noAlignment);
   toolbar.append(brand, statsBadge);
 
-  const fileInput = document.createElement("input");
+  const fileInput = el("input");
   fileInput.type = "file";
   fileInput.accept = ".a3m,.fasta,.fa,.afa,.aln,.clustal,.sto,.stockholm,.gz";
   fileInput.hidden = true;
-
-  const openBtn = el("button", "sl-btn sl-btn-primary", dict.importFile);
-  openBtn.type = "button";
   if (features.filePicker) {
-    openBtn.addEventListener("click", () => fileInput.click());
-    toolbar.append(openBtn, fileInput);
+    toolbar.append(mkBtn("sl-btn sl-primary", I_OPEN, dict.importFile, null, () => fileInput.click()), fileInput);
   }
 
-  const paletteSelect = el("select", "sl-select");
+  const paletteSelect = el("select");
   paletteSelect.setAttribute("aria-label", dict.palette);
-  for (const p of PALETTES) {
-    const opt = document.createElement("option");
-    opt.value = p;
-    opt.textContent = p;
-    paletteSelect.appendChild(opt);
-  }
+  fillSelect(paletteSelect, PALETTES.map((l) => [l.toLowerCase(), l] as const));
   paletteSelect.value = controller.palette;
-  paletteSelect.addEventListener("change", () => {
-    controller.dispatch({ type: "setPalette", palette: paletteSelect.value as PaletteName });
-  });
+  paletteSelect.addEventListener("change", () => disp({ type: "setPalette", palette: paletteSelect.value as PaletteName }));
   toolbar.append(paletteSelect);
 
-  const zoomOutBtn = el("button", "sl-btn", "−");
-  zoomOutBtn.title = dict.zoomOut;
-  zoomOutBtn.addEventListener("click", () => {
-    controller.viewport.zoomAt(0.75, 0.85, controller.viewport.viewportWidth / 2, controller.viewport.viewportHeight / 2);
+  let defaultCellW = 14;
+  let defaultCellH = 18;
+  const zoomSeg = el("div", "sl-row sl-seg");
+  const resetZoomBtn = mkBtn("sl-btn sl-zoom sl-mono", null, "100%", dict.resetZoom, () => {
+    disp({ type: "setZoom", cellWidth: defaultCellW, cellHeight: defaultCellH });
+  });
+  const updateZoom = (): void => {
+    resetZoomBtn.textContent = `${Math.round((vp.cellWidth / defaultCellW) * 100)}%`;
+  };
+  const zoomBy = (fx: number, fy: number): void => {
+    vp.zoomAt(fx, fy, vp.viewportWidth / 2, vp.viewportHeight / 2);
+    updateZoom();
     scheduleRender();
-  });
-  const zoomInBtn = el("button", "sl-btn", "+");
-  zoomInBtn.title = dict.zoomIn;
-  zoomInBtn.addEventListener("click", () => {
-    controller.viewport.zoomAt(1.33, 1.18, controller.viewport.viewportWidth / 2, controller.viewport.viewportHeight / 2);
-    scheduleRender();
-  });
-  const resetZoomBtn = el("button", "sl-btn", dict.resetZoom);
-  resetZoomBtn.addEventListener("click", () => {
-    controller.dispatch({ type: "setZoom", cellWidth: 14, cellHeight: 18 });
-  });
-  toolbar.append(zoomOutBtn, zoomInBtn, resetZoomBtn);
+  };
+  zoomSeg.append(
+    mkBtn("sl-btn sl-icon", I_MINUS, null, dict.zoomOut, () => zoomBy(0.78, 0.85)),
+    resetZoomBtn,
+    mkBtn("sl-btn sl-icon", I_PLUS, null, dict.zoomIn, () => zoomBy(1.28, 1.18)),
+  );
+  toolbar.append(zoomSeg, el("span", "sl-spacer"));
 
-  toolbar.append(el("span", "sl-spacer"));
-
-  const themeBtn = el("button", "sl-btn", "◐");
-  themeBtn.title = dict.theme;
-  themeBtn.addEventListener("click", () => {
-    const next: ThemeMode = controller.theme === "dark" ? "light" : "dark";
-    controller.dispatch({ type: "setTheme", theme: next });
+  const themeBtn = mkBtn("sl-btn sl-icon", I_MOON, null, dict.theme, () => {
+    disp({ type: "setTheme", theme: resolveTheme() === "dark" ? "light" : "dark" });
   });
   toolbar.append(themeBtn);
 
   let sidebarCollapsed = !features.sidebar;
   let inspectorCollapsed = !features.inspector;
-
-  const toggleSidebarBtn = el("button", "sl-btn", dict.controls);
-  toggleSidebarBtn.addEventListener("click", () => {
+  const toggleSidebarBtn = mkBtn("sl-btn", I_PANELL, dict.controls, null, () => {
     sidebarCollapsed = !sidebarCollapsed;
-    syncLayoutChrome();
+    syncChrome();
   });
-  const toggleInspectorBtn = el("button", "sl-btn", dict.inspector);
-  toggleInspectorBtn.addEventListener("click", () => {
+  const toggleInspectorBtn = mkBtn("sl-btn", I_PANELR, dict.inspector, null, () => {
     inspectorCollapsed = !inspectorCollapsed;
-    syncLayoutChrome();
+    syncChrome();
   });
   if (features.sidebar) toolbar.append(toggleSidebarBtn);
   if (features.inspector) toolbar.append(toggleInspectorBtn);
 
   // Body: Sidebar + Center + Inspector
   const body = el("div", "sl-body");
+  const sidebar = el("aside", "sl-col sl-surf sl-sidebar");
+  const filterSec = el("section", "sl-col");
 
-  // Left Sidebar
-  const sidebar = el("aside", "sl-sidebar");
-  const searchField = el("div", "sl-field");
-  searchField.append(el("label", "", dict.searchPlaceholder));
-  const searchInput = el("input", "sl-input");
+  const searchWrap = el("div", "sl-row sl-search");
+  const searchInput = el("input");
+  searchInput.type = "text";
   searchInput.placeholder = dict.searchPlaceholder;
   searchInput.addEventListener("input", () => {
-    const val = searchInput.value.trim();
-    controller.dispatch({
-      type: "setFilter",
-      filter: { ...controller.filter, nameQuery: val || undefined },
-    });
+    disp({ type: "setFilter", filter: { ...controller.filter, nameQuery: searchInput.value.trim() || undefined } });
   });
-  searchField.append(searchInput);
+  searchWrap.append(icon(I_FIND), searchInput);
 
-  const sortField = el("div", "sl-field");
-  sortField.append(el("label", "", dict.sort));
-  const sortSelect = el("select", "sl-select");
-  for (const s of SORTS) {
-    const opt = document.createElement("option");
-    opt.value = s.value;
-    opt.textContent = s.label;
-    sortSelect.appendChild(opt);
-  }
-  sortSelect.addEventListener("change", () => {
-    controller.dispatch({ type: "setSort", sort: sortSelect.value as RowSortMode });
-  });
-  sortField.append(sortSelect);
+  const sortSelect = el("select");
+  fillSelect(sortSelect, SORTS);
+  sortSelect.addEventListener("change", () => disp({ type: "setSort", sort: sortSelect.value as RowSortMode }));
 
-  const refField = el("div", "sl-field");
-  refField.append(el("label", "", dict.reference));
-  const refSelect = el("select", "sl-select");
+  const refSelect = el("select");
   refSelect.addEventListener("change", () => {
-    if (refSelect.value) controller.dispatch({ type: "setReference", rowId: refSelect.value });
+    if (refSelect.value) disp({ type: "setReference", rowId: refSelect.value });
   });
-  refField.append(refSelect);
+  filterSec.append(
+    mkField(dict.rowsLabel, searchWrap),
+    mkField(dict.sort, sortSelect),
+    mkField(dict.reference, refSelect),
+  );
 
-  const tracksField = el("div", "sl-field");
-  tracksField.append(el("label", "", dict.tracks));
+  const trackLabel = (id: string): string =>
+    id === "logo"
+      ? isZh
+        ? "序列 Logo"
+        : "Sequence Logo"
+      : id === "conservation"
+        ? dict.conservation
+        : id === "coverage"
+          ? dict.coverage
+          : id === "insertion"
+            ? dict.insertions
+            : id;
+
+  const tracksSec = el("section", "sl-col");
+  tracksSec.append(el("h3", "sl-muted", dict.tracks));
   const builtInChecks = new Map<string, HTMLInputElement>();
-  for (const tid of ["logo", "conservation", "coverage", "insertion"] as const) {
-    const row = el("label", "sl-check-row");
-    const cb = document.createElement("input");
+  for (const tid of TRACK_IDS) {
+    const row = el("label", "sl-row sl-check");
+    const cb = el("input");
     cb.type = "checkbox";
     cb.checked = controller.builtInTracks.includes(tid);
-    cb.addEventListener("change", () => {
-      controller.dispatch({ type: "track.setBuiltIn", id: tid, visible: cb.checked });
-    });
+    cb.addEventListener("change", () => disp({ type: "track.setBuiltIn", id: tid, visible: cb.checked }));
     builtInChecks.set(tid, cb);
-    row.append(cb, document.createTextNode(tid));
-    tracksField.append(row);
+    row.append(cb, trackLabel(tid));
+    tracksSec.append(row);
   }
-
-  sidebar.append(searchField, sortField, refField, tracksField);
+  sidebar.append(filterSec, tracksSec);
 
   if (features.export) {
-    const expField = el("div", "sl-field");
-    const expSvgBtn = el("button", "sl-btn", dict.exportSvg);
-    expSvgBtn.addEventListener("click", () => {
-      if (!controller.model) return;
-      const res = controller.exportSvg();
-      triggerDownload(new Blob([res.svg], { type: "image/svg+xml" }), "seqloom-figure.svg");
-    });
-    const expPngBtn = el("button", "sl-btn", `${dict.exportPng} (300 DPI)`);
-    expPngBtn.addEventListener("click", async () => {
-      if (!controller.model) return;
-      const blob = await exportPngBlob(300);
-      triggerDownload(blob, "seqloom-figure-300dpi.png");
-    });
-    expField.append(expSvgBtn, expPngBtn);
-    sidebar.append(expField);
+    const expSec = el("section", "sl-col sl-export");
+    expSec.append(el("h3", "sl-muted", isZh ? "导出 (300 DPI)" : "Export (300 DPI)"));
+    const expRow = el("div", "sl-grid2");
+    expRow.append(
+      mkBtn("sl-btn", I_DL, dict.exportSvg, dict.exportSvg, () => {
+        if (controller.model) triggerDownload(new Blob([controller.exportSvg().svg], { type: "image/svg+xml" }), "seqloom-figure.svg");
+      }),
+      mkBtn("sl-btn", I_DL, dict.exportPng, `${dict.exportPng} (300 DPI)`, async () => {
+        if (controller.model) triggerDownload(await exportPngBlob(300), "seqloom-figure-300dpi.png");
+      }),
+    );
+    expSec.append(expRow);
+    sidebar.append(expSec);
   }
 
   // Center Workspace
-  const center = el("div", "sl-center");
-
-  // Minimap bar
-  const minimapBar = el("div", "sl-minimap-bar");
-  const minimapCanvas = el("canvas", "sl-minimap-canvas");
+  const center = el("div", "sl-col sl-center");
+  const minimapBar = el("div", "sl-row sl-surf sl-bb sl-minimap");
+  const minimapCanvas = el("canvas");
   minimapBar.append(minimapCanvas);
   if (!features.minimap) minimapBar.hidden = true;
 
-  // Tracks band
-  const tracksRow = el("div", "sl-tracks-row");
-  const tracksLabels = el("div", "sl-tracks-labels");
-  const tracksCanvasWrap = el("div", "sl-tracks-canvas-wrap");
-  const tracksCanvas = document.createElement("canvas");
-  tracksCanvasWrap.append(tracksCanvas);
-  tracksRow.append(tracksLabels, tracksCanvasWrap);
+  const tracksRow = el("div", "sl-surf sl-bb sl-tracks");
+  const tracksLabels = el("div", "sl-col sl-gutter sl-muted");
+  const tracksWrap = el("div");
+  const tracksCanvas = el("canvas");
+  tracksWrap.append(tracksCanvas);
+  tracksRow.append(tracksLabels, tracksWrap);
 
-  // Ruler row
-  const rulerRow = el("div", "sl-ruler-row");
-  const rulerCorner = el("div", "sl-ruler-corner", dict.rowsLabel);
-  const rulerCanvasWrap = el("div", "sl-ruler-canvas-wrap");
-  const rulerCanvas = document.createElement("canvas");
-  rulerCanvasWrap.append(rulerCanvas);
-  rulerRow.append(rulerCorner, rulerCanvasWrap);
+  const rulerRow = el("div", "sl-surf sl-bb sl-ruler");
+  const rulerWrap = el("div");
+  const rulerCanvas = el("canvas");
+  rulerWrap.append(rulerCanvas);
+  rulerRow.append(el("div", "sl-row sl-gutter sl-muted", dict.rowsLabel), rulerWrap);
 
-  // Matrix row: Frozen Sequence Names + Dual Canvas Stage
-  const matrixRow = el("div", "sl-matrix-row");
-  const seqNamesCanvas = document.createElement("canvas");
-  const seqNamesWrap = el("div", "sl-seq-names");
+  const matrixRow = el("div", "sl-matrix");
+  const seqNamesCanvas = el("canvas");
+  const seqNamesWrap = el("div", "sl-surf sl-gutter");
   seqNamesWrap.append(seqNamesCanvas);
 
-  const stage = el("div", "sl-viewport-stage");
+  const stage = el("div", "sl-stage");
   stage.tabIndex = 0;
   stage.setAttribute("role", "grid");
   stage.setAttribute("aria-label", "Multiple Sequence Alignment Matrix");
 
-  const matrixCanvas = el("canvas", "sl-canvas-layer");
-  const overlayCanvas = el("canvas", "sl-canvas-layer sl-overlay-layer");
-  const emptyPrompt = el("div", "sl-empty");
+  const matrixCanvas = el("canvas");
+  const overlayCanvas = el("canvas");
+  const emptyPrompt = el("div", "sl-col sl-muted sl-empty");
   emptyPrompt.append(el("strong", "", dict.noAlignment), el("span", "", dict.dropPrompt));
   stage.append(matrixCanvas, overlayCanvas, emptyPrompt);
-
   matrixRow.append(seqNamesWrap, stage);
-  center.append(minimapBar, tracksRow, rulerRow, matrixRow);
 
-  // Right Site Inspector
-  const inspector = el("aside", "sl-inspector");
+  const statusBar = el("div", "sl-row sl-surf sl-muted sl-status");
+  const statusCoord = el("span", "sl-mono sl-cut", dict.noSelection);
+  const statusHints = el("span");
+  for (const [k, l] of [
+    ["↑↓←→", "Move"],
+    ["⌘+Scroll", "Zoom"],
+    ["Esc", "Clear"],
+  ] as const) {
+    const w = el("span");
+    w.append(el("kbd", "", k), l);
+    statusHints.append(w);
+  }
+  statusBar.append(statusCoord, statusHints);
+  center.append(minimapBar, tracksRow, rulerRow, matrixRow, statusBar);
+
+  const inspector = el("aside", "sl-col sl-surf sl-inspector");
   inspector.setAttribute("aria-label", dict.inspector);
 
   body.append(sidebar, center, inspector);
   root.append(toolbar, errorBanner, body);
   container.append(styleEl, root);
 
-  // File load handler (FilePicker & Drag-and-drop)
   const loadLocalFile = async (file: File): Promise<void> => {
-    const ext = file.name.toLowerCase();
-    const format =
-      ext.endsWith(".a3m") || ext.endsWith(".a3m.gz")
-        ? "a3m"
-        : ext.endsWith(".fa") || ext.endsWith(".fasta") || ext.endsWith(".afa") || ext.endsWith(".fasta.gz")
-          ? "fasta"
-          : ext.endsWith(".aln") || ext.endsWith(".clustal")
-            ? "clustal"
-            : ext.endsWith(".sto") || ext.endsWith(".stockholm")
-              ? "stockholm"
-              : "auto";
+    const m = file.name.toLowerCase().match(/\.(a3m|fa|fasta|afa|aln|clustal|sto|stockholm)(?:\.gz)?$/);
+    const e = m?.[1];
+    const format = e === "a3m" ? "a3m" : e === "aln" || e === "clustal" ? "clustal" : e === "sto" || e === "stockholm" ? "stockholm" : e ? "fasta" : "auto";
     try {
       await controller.load(file, { format });
     } catch {
-      // Error banner is updated via controller "error" event
+      // Reported via controller "error" event
     }
   };
 
   fileInput.addEventListener("change", () => {
-    const file = fileInput.files?.[0];
-    if (file) void loadLocalFile(file);
+    const f = fileInput.files?.[0];
+    if (f) void loadLocalFile(f);
     fileInput.value = "";
   });
-
   root.addEventListener("dragover", (e) => {
-    if (!features.filePicker) return;
-    e.preventDefault();
+    if (features.filePicker) e.preventDefault();
   });
   root.addEventListener("drop", (e) => {
     if (!features.filePicker) return;
     e.preventDefault();
-    const file = e.dataTransfer?.files?.[0];
-    if (file) void loadLocalFile(file);
+    const f = e.dataTransfer?.files?.[0];
+    if (f) void loadLocalFile(f);
   });
 
-  // Rendering scheduler (rAF coalesced)
   let rafId = 0;
   let dirtyMatrix = true;
   let dirtyOverlay = true;
@@ -651,20 +511,25 @@ export function createViewer(
     });
   }
 
-  function resolveEffectiveTheme(): "light" | "dark" {
-    if (controller.theme === "dark") return "dark";
-    if (controller.theme === "light") return "light";
+  function resolveTheme(): "light" | "dark" {
+    if (controller.theme === "dark" || controller.theme === "light") return controller.theme;
     return typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches
       ? "dark"
       : "light";
   }
 
-  function syncLayoutChrome(): void {
+  function syncChrome(): void {
     const resolved = controller.resolvedPresentation;
+    const isDark = resolveTheme() === "dark";
     root.dataset.presentation = resolved;
-    root.dataset.theme = resolveEffectiveTheme();
+    root.dataset.theme = isDark ? "dark" : "light";
+    themeBtn.textContent = "";
+    themeBtn.append(icon(isDark ? I_SUN : I_MOON));
     sidebar.hidden = sidebarCollapsed || resolved !== "studio" || !features.sidebar;
     inspector.hidden = inspectorCollapsed || !features.inspector;
+    toggleSidebarBtn.dataset.active = String(!sidebar.hidden);
+    toggleInspectorBtn.dataset.active = String(!inspector.hidden);
+    updateZoom();
     syncCanvasSizes();
     scheduleRender(true, true, true);
   }
@@ -674,13 +539,13 @@ export function createViewer(
     const bands: TrackBandRenderSpec[] = [];
     for (const id of controller.builtInTracks) {
       if (id === "insertion" && controller.model.source.format !== "a3m") continue;
-      bands.push({ id, kind: id, height: id === "logo" ? 44 : 22 });
+      bands.push({ id, kind: id, height: id === "logo" ? 48 : 24 });
     }
     for (const t of controller.model.embeddedTracks) {
-      if (t.visible !== false) bands.push({ id: t.id, kind: "external", height: t.height ?? 18, track: t });
+      if (t.visible !== false) bands.push({ id: t.id, kind: "external", height: t.height ?? 20, track: t });
     }
     for (const t of controller.externalTracks) {
-      if (t.visible !== false) bands.push({ id: t.id, kind: "external", height: t.height ?? 22, track: t });
+      if (t.visible !== false) bands.push({ id: t.id, kind: "external", height: t.height ?? 24, track: t });
     }
     return bands;
   }
@@ -693,40 +558,23 @@ export function createViewer(
     const rootW = Math.max(1, Math.floor(root.getBoundingClientRect().width));
 
     controller.viewport.resize(vw, vh, dpr);
-    const prevPres = root.dataset.presentation;
-    const nextPres = controller.presentation === "auto"
-      ? (rootW >= 1100 ? "studio" : rootW >= 760 ? "embedded" : "compact")
-      : controller.presentation;
-    if (prevPres !== nextPres) {
+    if (root.dataset.presentation !== resolvePresentationForWidth(controller.presentation, rootW)) {
       controller.setContainerSize(rootW, vw, vh, dpr);
     }
 
-    matrixCanvas.width = Math.round(vw * dpr);
-    matrixCanvas.height = Math.round(vh * dpr);
-    overlayCanvas.width = Math.round(vw * dpr);
-    overlayCanvas.height = Math.round(vh * dpr);
-
-    seqNamesCanvas.width = Math.round(148 * dpr);
-    seqNamesCanvas.height = Math.round(vh * dpr);
-    seqNamesCanvas.style.width = "148px";
-    seqNamesCanvas.style.height = `${vh}px`;
-
-    rulerCanvas.width = Math.round(vw * dpr);
-    rulerCanvas.height = Math.round(20 * dpr);
-    rulerCanvas.style.width = `${vw}px`;
-    rulerCanvas.style.height = "20px";
+    sizeCanvas(matrixCanvas, vw, vh, dpr, false);
+    sizeCanvas(overlayCanvas, vw, vh, dpr, false);
+    sizeCanvas(seqNamesCanvas, GUTTER_W, vh, dpr);
+    sizeCanvas(rulerCanvas, vw, RULER_H, dpr);
 
     const bands = getActiveTrackBands();
-    const tracksH = bands.reduce((sum, b) => sum + b.height, 0);
+    const tracksH = bands.reduce((s, b) => s + b.height, 0);
     tracksRow.hidden = tracksH === 0;
     if (tracksH > 0) {
-      tracksCanvas.width = Math.round(vw * dpr);
-      tracksCanvas.height = Math.round(tracksH * dpr);
-      tracksCanvas.style.width = `${vw}px`;
-      tracksCanvas.style.height = `${tracksH}px`;
+      sizeCanvas(tracksCanvas, vw, tracksH, dpr);
       tracksLabels.textContent = "";
       for (const b of bands) {
-        const lbl = el("div", "sl-track-label-item", b.track?.label ?? b.id);
+        const lbl = el("div", "sl-row sl-bb sl-cut", b.track?.label ?? trackLabel(b.id));
         lbl.style.height = `${b.height}px`;
         tracksLabels.append(lbl);
       }
@@ -739,54 +587,114 @@ export function createViewer(
     }
   }
 
-  function renderSeqNamesAndRuler(): void {
+  function updateStatusBar(): void {
+    const model = controller.model;
+    const proj = controller.projection;
+    if (!model || !proj) {
+      statusCoord.textContent = dict.noSelection;
+      return;
+    }
+    const fmt = (r: number, c: number): string => {
+      const res = model.resolveColumnToResidue(r, c);
+      return `${model.rows[r].id} (${model.rows[r].name}) · Col ${c} · ${model.at(r, c)} · ${res.status === "mapped" ? `Res ${res.value}` : "Gap"}`;
+    };
+    const hov = controller.hoveredCell;
+    if (hov && hov.visibleRow < proj.visibleRows.length && hov.visibleCol < proj.visibleCols.length) {
+      statusCoord.textContent = fmt(proj.visibleRows[hov.visibleRow], proj.visibleCols[hov.visibleCol]);
+    } else if (controller.selection?.kind === "cell") {
+      statusCoord.textContent = fmt(controller.selection.origRow, controller.selection.column);
+    } else {
+      statusCoord.textContent = `${model.source.format.toUpperCase()} · ${proj.visibleRows.length}/${model.rowCount} rows · ${proj.visibleCols.length}/${model.width} cols`;
+    }
+  }
+
+  function renderGutterAndRuler(c: CanvasColors): void {
     const model = controller.model;
     const proj = controller.projection;
     if (!model || !proj) return;
-    const vp = controller.viewport;
     const dpr = vp.dpr;
-    const isDark = resolveEffectiveTheme() === "dark";
-    const textCol = isDark ? "#f8fafc" : "#0f172a";
-    const mutedCol = isDark ? "#94a3b8" : "#475569";
+    const sel = controller.selection;
+    const selRow = sel && (sel.kind === "cell" || sel.kind === "row") ? sel.origRow : -1;
+    const selCol = sel && (sel.kind === "cell" || sel.kind === "column") ? sel.column : -1;
+    const hovRow = controller.hoveredCell?.visibleRow ?? -1;
+    const hovCol = controller.hoveredCell !== null ? (proj.visibleCols[controller.hoveredCell.visibleCol] ?? -1) : -1;
+    const range = vp.getVisibleRange();
 
-    // Frozen Sequence Names
     const nctx = seqNamesCanvas.getContext("2d");
     if (nctx) {
       nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      nctx.clearRect(0, 0, 148, vp.viewportHeight);
-      const range = vp.getVisibleRange();
-      nctx.font = `11px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      nctx.clearRect(0, 0, GUTTER_W, vp.viewportHeight);
       nctx.textBaseline = "middle";
       for (let vr = range.rowStart; vr < range.rowEnd; vr++) {
         const origRow = proj.visibleRows[vr];
-        const y = vp.rowToViewportY(vr) + vp.cellHeight / 2;
+        const top = vp.rowToViewportY(vr);
+        const cy = top + vp.cellHeight / 2;
         const isRef = origRow === controller.referenceRow;
-        nctx.fillStyle = isRef ? (isDark ? "#60a5fa" : "#2563eb") : textCol;
-        const name = model.rows[origRow].name;
-        const label = name.length > 18 ? `${name.slice(0, 17)}…` : name;
-        nctx.fillText(label, 8, y);
+        const isSel = origRow === selRow;
+
+        if (isSel) {
+          nctx.fillStyle = c[7];
+          nctx.fillRect(0, top, GUTTER_W, vp.cellHeight);
+          nctx.fillStyle = c[6];
+          nctx.fillRect(0, top, 2.5, vp.cellHeight);
+        } else if (vr === hovRow) {
+          nctx.fillStyle = c[10];
+          nctx.fillRect(0, top, GUTTER_W, vp.cellHeight);
+        }
+
+        const maxCh = isRef ? 19 : 23;
+        nctx.font = `${isRef || isSel ? 600 : 400} 11px ${MONO}`;
+        nctx.fillStyle = isSel ? c[6] : c[2];
+        const raw = model.rows[origRow].name;
+        nctx.fillText(raw.length > maxCh ? `${raw.slice(0, maxCh - 1)}…` : raw, 10, cy, GUTTER_W - (isRef ? 46 : 18));
+
+        if (isRef) {
+          const rx = GUTTER_W - 34;
+          nctx.fillStyle = c[7];
+          if (nctx.roundRect) {
+            nctx.beginPath();
+            nctx.roundRect(rx, cy - 7, 26, 14, 3);
+            nctx.fill();
+          } else {
+            nctx.fillRect(rx, cy - 7, 26, 14);
+          }
+          nctx.fillStyle = c[6];
+          nctx.font = `600 8.5px ${MONO}`;
+          nctx.textAlign = "center";
+          nctx.fillText("REF", rx + 13, cy + 0.5);
+          nctx.textAlign = "left";
+        }
       }
     }
 
-    // Ruler
     const rctx = rulerCanvas.getContext("2d");
     if (rctx) {
       rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      rctx.clearRect(0, 0, vp.viewportWidth, 20);
-      const range = vp.getVisibleRange();
-      const step = vp.cellWidth >= 12 ? 5 : vp.cellWidth >= 5 ? 10 : 50;
-      rctx.fillStyle = mutedCol;
-      rctx.strokeStyle = mutedCol;
-      rctx.font = `10px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      rctx.clearRect(0, 0, vp.viewportWidth, RULER_H);
+      const step = vp.cellWidth >= 14 ? 5 : vp.cellWidth >= 6 ? 10 : 50;
       rctx.textAlign = "center";
+      rctx.textBaseline = "middle";
+      rctx.lineWidth = 1;
       for (let vc = range.colStart; vc < range.colEnd; vc++) {
         const origCol = proj.visibleCols[vc];
-        if (origCol === 1 || origCol % step === 0) {
-          const cx = vp.colToViewportX(vc) + vp.cellWidth / 2;
-          rctx.fillText(String(origCol), cx, 12);
+        const x = vp.colToViewportX(vc);
+        const cx = x + vp.cellWidth / 2;
+        const active = origCol === selCol || origCol === hovCol;
+        if (origCol === selCol) {
+          rctx.fillStyle = c[7];
+          rctx.fillRect(x, 0, vp.cellWidth, RULER_H);
+        }
+        const major = origCol === 1 || origCol % step === 0 || active;
+        if (major) {
+          rctx.fillStyle = active ? c[6] : c[3];
+          rctx.font = `${active ? 600 : 400} 10px ${MONO}`;
+          rctx.fillText(String(origCol), cx, 10);
+        }
+        if (major || vp.cellWidth >= 10) {
+          rctx.strokeStyle = active ? c[6] : c[4];
           rctx.beginPath();
-          rctx.moveTo(cx, 15);
-          rctx.lineTo(cx, 20);
+          rctx.moveTo(cx, major ? 18 : 20);
+          rctx.lineTo(cx, RULER_H);
           rctx.stroke();
         }
       }
@@ -795,56 +703,108 @@ export function createViewer(
 
   function renderInspector(): void {
     inspector.textContent = "";
-    const heading = el("strong", "", dict.inspector);
-    inspector.append(heading);
+    const head = el("div", "sl-row sl-head");
+    head.append(el("strong", "", dict.inspector));
     const snap = controller.inspectSelection(20, 0);
+    if (snap?.rowId) head.append(el("span", "sl-muted sl-mono", snap.rowId));
+    inspector.append(head);
+
     if (!snap) {
-      inspector.append(el("p", "", dict.noSelection));
+      inspector.append(el("p", "sl-muted", dict.noSelection));
       return;
     }
 
-    const addKv = (k: string, v: string): void => {
-      const row = el("div", "sl-kv");
-      row.append(el("span", "sl-kv-k", k), el("span", "sl-kv-v", v));
-      inspector.append(row);
-    };
-
-    if (snap.rowId) addKv("Row", `${snap.rowId} (${snap.rowName})`);
-    if (snap.column !== null) addKv(dict.matchColumn, String(snap.column));
-    if (snap.symbol !== null) addKv("Symbol", snap.symbol);
-    if (snap.residuePosition !== null) addKv(dict.residuePosition, String(snap.residuePosition));
-    else if (snap.residueReason) addKv(dict.residuePosition, `unmapped (${snap.residueReason})`);
+    const spec = el("div", "sl-row sl-card sl-spec");
+    const swatch = el("div", "sl-row sl-swatch", snap.symbol ?? "·");
+    if (controller.model && snap.origRow !== null && snap.column !== null) {
+      const cc = resolveCellColor(controller.palette, {
+        code: controller.model.codeAt(snap.origRow, snap.column),
+        referenceCode: controller.model.codeAt(controller.referenceRow, snap.column),
+        columnStats: snap.columnStats ?? undefined,
+      });
+      if (cc.bg !== "transparent") {
+        swatch.style.background = cc.bg;
+        swatch.style.color = cc.fg;
+        swatch.style.borderColor = "transparent";
+      }
+    }
+    const sInfo = el("div", "sl-col");
+    const nameEl = el("strong", "sl-cut", snap.rowName ?? (snap.column !== null ? `Col ${snap.column}` : "Site"));
+    if (snap.rowName) nameEl.title = snap.rowName;
+    const meta = [
+      snap.column !== null ? `Col ${snap.column}` : "",
+      snap.residuePosition !== null ? `Res ${snap.residuePosition}` : (snap.residueReason ?? ""),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    sInfo.append(nameEl, el("span", "sl-muted sl-mono", meta || "—"));
+    spec.append(swatch, sInfo);
+    inspector.append(spec);
 
     if (snap.columnStats) {
       const cs = snap.columnStats;
-      addKv(dict.consensus, cs.consensus ?? "—");
-      addKv(dict.conservation, `${(cs.conservation * 100).toFixed(1)}%`);
-      addKv(dict.coverage, `${(cs.nonGapCoverage * 100).toFixed(1)}%`);
-      addKv(dict.entropy, cs.entropy !== null ? `${cs.entropy.toFixed(2)} bits` : "unavailable");
+      const metrics = el("div", "sl-grid2");
+      for (const [label, ratio] of [
+        [dict.conservation, cs.conservation],
+        [dict.coverage, cs.nonGapCoverage],
+      ] as const) {
+        const card = el("div", "sl-col sl-card sl-metric");
+        const pct = Math.max(0, Math.min(100, ratio * 100));
+        const bar = el("div", "sl-bar");
+        const fill = el("i");
+        fill.style.width = `${pct.toFixed(1)}%`;
+        bar.append(fill);
+        card.append(el("span", "sl-muted", label), el("strong", "sl-mono", `${pct.toFixed(1)}%`), bar);
+        metrics.append(card);
+      }
+      inspector.append(metrics);
+
+      const kvGroup = el("div", "sl-col");
+      for (const [k, v] of [
+        [dict.consensus, cs.consensus ?? "—"],
+        [dict.entropy, cs.entropy !== null ? `${cs.entropy.toFixed(2)} bits` : "—"],
+      ] as const) {
+        const row = el("div", "sl-row sl-bb sl-kv");
+        row.append(el("span", "sl-muted", k), el("span", "sl-mono", v));
+        kvGroup.append(row);
+      }
+      inspector.append(kvGroup);
     }
 
     if (snap.insertionStats?.available && snap.insertionStats.affected > 0) {
-      addKv(
-        dict.insertions,
-        `${snap.insertionStats.affected}/${snap.insertionStats.total} (mean ${snap.insertionStats.meanLength?.toFixed(1)}, max ${snap.insertionStats.maxLength})`,
+      const sec = el("section", "sl-col");
+      sec.style.gap = "6px";
+      const iHead = el("div", "sl-row sl-head");
+      iHead.append(
+        el("span", "sl-muted", dict.insertions),
+        el("span", "sl-muted sl-mono", `${snap.insertionStats.affected}/${snap.insertionStats.total} · max ${snap.insertionStats.maxLength}`),
       );
-      const list = el("div", "sl-ins-list");
-      for (const entry of snap.insertionEntries) {
-        list.append(el("div", "sl-ins-item", `${entry.rowId} (${entry.rowName}): ${entry.sequence}`));
+      const list = el("div", "sl-col");
+      list.style.gap = "4px";
+      for (const e of snap.insertionEntries) {
+        const item = el("div", "sl-row sl-card sl-ins");
+        const rName = el("span", "sl-cut", `${e.rowId} · ${e.rowName}`);
+        rName.title = `${e.rowId} (${e.rowName})`;
+        item.append(rName, el("code", "", e.sequence));
+        list.append(item);
       }
       if (snap.totalInsertionEntries > snap.insertionEntries.length) {
-        list.append(el("span", "sl-kv-k", `+ ${snap.totalInsertionEntries - snap.insertionEntries.length} more rows`));
+        list.append(el("span", "sl-muted", `+${snap.totalInsertionEntries - snap.insertionEntries.length} more`));
       }
-      inspector.append(list);
+      sec.append(iHead, list);
+      inspector.append(sec);
     }
   }
 
   function paintNow(): void {
     const model = controller.model;
     const proj = controller.projection;
+    const isDark = resolveTheme() === "dark";
+    const c = isDark ? CANVAS_DARK : CANVAS_LIGHT;
     emptyPrompt.hidden = model !== null;
 
     if (!model || !proj) {
+      updateStatusBar();
       if (dirtyInspector) {
         renderInspector();
         dirtyInspector = false;
@@ -852,21 +812,21 @@ export function createViewer(
       return;
     }
 
+    const needChrome = dirtyMatrix || dirtyOverlay;
     if (dirtyMatrix) {
       const mctx = matrixCanvas.getContext("2d");
       if (mctx) {
         matrixRenderer.render(mctx, {
           model,
           projection: proj,
-          viewport: controller.viewport,
+          viewport: vp,
           palette: controller.palette,
           referenceRow: controller.referenceRow,
           summary: controller.summary,
-          backgroundColor: resolveEffectiveTheme() === "dark" ? "#0f172a" : "#ffffff",
+          backgroundColor: c[0],
+          isDark,
         });
       }
-
-      renderSeqNamesAndRuler();
 
       const bands = getActiveTrackBands();
       if (bands.length > 0) {
@@ -875,28 +835,22 @@ export function createViewer(
           tracksRenderer.render(tctx, {
             model,
             projection: proj,
-            viewport: controller.viewport,
+            viewport: vp,
             bands,
             summary: controller.summary,
             palette: controller.palette,
             logoMode: controller.logoMode,
-            backgroundColor: resolveEffectiveTheme() === "dark" ? "#1e293b" : "#f8fafc",
-            borderColor: resolveEffectiveTheme() === "dark" ? "#334155" : "#cbd5e1",
+            backgroundColor: c[1],
+            borderColor: c[5],
+            accentColor: c[6],
+            isDark,
           });
         }
       }
 
       if (features.minimap && controller.minimap) {
         const mmCtx = minimapCanvas.getContext("2d");
-        if (mmCtx) {
-          minimapRenderer.render(
-            mmCtx,
-            controller.minimap,
-            controller.viewport,
-            minimapCanvas.width,
-            minimapCanvas.height,
-          );
-        }
+        if (mmCtx) minimapRenderer.render(mmCtx, controller.minimap, vp, minimapCanvas.width, minimapCanvas.height, c[6]);
       }
       dirtyMatrix = false;
     }
@@ -904,14 +858,19 @@ export function createViewer(
     if (dirtyOverlay) {
       const octx = overlayCanvas.getContext("2d");
       if (octx) {
-        overlayRenderer.render(octx, controller.viewport, proj, {
-          selection: controller.selection,
-          focusedCell: controller.focusedCell,
-          hoveredCell: controller.hoveredCell,
-        });
+        overlayRenderer.render(
+          octx,
+          vp,
+          proj,
+          { selection: controller.selection, focusedCell: controller.focusedCell, hoveredCell: controller.hoveredCell },
+          { selectionStroke: c[6], selectionFill: c[8], hoverFill: c[9], focusStroke: c[2], insertionStroke: c[11] },
+        );
       }
+      updateStatusBar();
       dirtyOverlay = false;
     }
+
+    if (needChrome) renderGutterAndRuler(c);
 
     if (dirtyInspector) {
       renderInspector();
@@ -919,34 +878,34 @@ export function createViewer(
     }
   }
 
-  // Stage pointer & wheel interactions
-  stage.addEventListener("wheel", (e) => {
-    if (!controller.model) return;
-    e.preventDefault();
-    if (e.ctrlKey || e.metaKey) {
-      const rect = stage.getBoundingClientRect();
-      const factor = e.deltaY < 0 ? 1.15 : 0.87;
-      controller.viewport.zoomAt(factor, factor, e.clientX - rect.left, e.clientY - rect.top);
-    } else {
-      controller.viewport.setScroll(
-        controller.viewport.scrollX + e.deltaX,
-        controller.viewport.scrollY + e.deltaY,
-      );
-    }
-    scheduleRender(true, true, false);
-  }, { passive: false });
+  const hitAt = (e: MouseEvent) => {
+    if (!controller.model || !controller.projection) return null;
+    const rect = stage.getBoundingClientRect();
+    return vp.pointToCell(e.clientX - rect.left, e.clientY - rect.top, controller.model, controller.projection);
+  };
+
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      if (!controller.model) return;
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) {
+        const rect = stage.getBoundingClientRect();
+        const f = e.deltaY < 0 ? 1.15 : 0.87;
+        vp.zoomAt(f, f, e.clientX - rect.left, e.clientY - rect.top);
+        updateZoom();
+      } else {
+        vp.setScroll(vp.scrollX + e.deltaX, vp.scrollY + e.deltaY);
+      }
+      scheduleRender(true, true, false);
+    },
+    { passive: false },
+  );
 
   stage.addEventListener("mousemove", (e) => {
-    if (!controller.model || !controller.projection) return;
-    const rect = stage.getBoundingClientRect();
-    const hit = controller.viewport.pointToCell(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      controller.model,
-      controller.projection,
-    );
+    const hit = hitAt(e);
+    if (!controller.model) return;
     controller.setHoveredCell(hit ? { visibleRow: hit.visibleRow, visibleCol: hit.visibleCol } : null);
-    // Hover updates ONLY the overlay layer — 0 main matrix redraws!
     scheduleRender(false, true, false);
   });
 
@@ -956,89 +915,44 @@ export function createViewer(
   });
 
   stage.addEventListener("click", (e) => {
-    if (!controller.model || !controller.projection) return;
+    const hit = hitAt(e);
+    if (!hit) return;
     stage.focus();
-    const rect = stage.getBoundingClientRect();
-    const hit = controller.viewport.pointToCell(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      controller.model,
-      controller.projection,
-    );
-    if (hit) {
-      controller.selectFromUser({ kind: "cell", origRow: hit.origRow, column: hit.origCol });
-    }
+    controller.selectFromUser({ kind: "cell", origRow: hit.origRow, column: hit.origCol });
   });
 
-  // Keyboard navigation
   stage.addEventListener("keydown", (e) => {
     if (!controller.model) return;
-    switch (e.key) {
-      case "ArrowRight":
-        e.preventDefault();
-        controller.moveFocus(0, 1);
-        break;
-      case "ArrowLeft":
-        e.preventDefault();
-        controller.moveFocus(0, -1);
-        break;
-      case "ArrowDown":
-        e.preventDefault();
-        controller.moveFocus(1, 0);
-        break;
-      case "ArrowUp":
-        e.preventDefault();
-        controller.moveFocus(-1, 0);
-        break;
-      case "PageDown":
-        e.preventDefault();
-        controller.moveFocus(15, 0);
-        break;
-      case "PageUp":
-        e.preventDefault();
-        controller.moveFocus(-15, 0);
-        break;
-      case "Home":
-        e.preventDefault();
-        controller.moveFocus(0, -100000);
-        break;
-      case "End":
-        e.preventDefault();
-        controller.moveFocus(0, 100000);
-        break;
-      case "Escape":
-        e.preventDefault();
-        controller.selectFromUser(null);
-        break;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      controller.selectFromUser(null);
+      return;
+    }
+    const d = KEY_MOVES[e.key];
+    if (d) {
+      e.preventDefault();
+      controller.moveFocus(d[0], d[1]);
     }
   });
 
-  // Minimap click/drag navigation
   let draggingMinimap = false;
-  const navigateMinimap = (e: MouseEvent): void => {
+  const navMinimap = (e: MouseEvent): void => {
     const rect = minimapCanvas.getBoundingClientRect();
-    const target = minimapPointToScroll(
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      rect.width,
-      rect.height,
-      controller.viewport,
-    );
-    controller.viewport.setScroll(target.scrollX, target.scrollY);
+    const t = minimapPointToScroll(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height, vp);
+    vp.setScroll(t.scrollX, t.scrollY);
     scheduleRender(true, true, false);
   };
   minimapCanvas.addEventListener("mousedown", (e) => {
     draggingMinimap = true;
-    navigateMinimap(e);
+    navMinimap(e);
   });
   window.addEventListener("mousemove", (e) => {
-    if (draggingMinimap) navigateMinimap(e);
+    if (draggingMinimap) navMinimap(e);
   });
   window.addEventListener("mouseup", () => {
     draggingMinimap = false;
   });
 
-  // Subscribe to controller events
   const unsub = controller.subscribe((ev) => {
     if (ev.type === "error") {
       errorBanner.textContent = `[${ev.code}] ${ev.message}`;
@@ -1046,18 +960,18 @@ export function createViewer(
     } else if (ev.type === "model.ready") {
       errorBanner.hidden = true;
       statsBadge.textContent = `${ev.format.toUpperCase()} · ${ev.rowCount} × ${ev.width}`;
-      // Populate reference selector (bounded to first 200 rows for snappy DOM)
-      refSelect.textContent = "";
+      const compact = ev.width <= 48 && ev.rowCount <= 32;
+      vp.cellWidth = defaultCellW = compact ? 22 : 14;
+      vp.cellHeight = defaultCellH = compact ? 26 : 18;
+      updateZoom();
       const model = controller.model!;
       const cap = Math.min(model.rowCount, 200);
-      for (let i = 0; i < cap; i++) {
-        const opt = document.createElement("option");
-        opt.value = model.rows[i].id;
-        opt.textContent = `${model.rows[i].id}: ${model.rows[i].name}`;
-        refSelect.appendChild(opt);
-      }
+      fillSelect(
+        refSelect,
+        Array.from({ length: cap }, (_, i) => [model.rows[i].id, `${model.rows[i].id}: ${model.rows[i].name}`] as const),
+      );
       for (const [tid, cb] of builtInChecks) {
-        cb.checked = controller.builtInTracks.includes(tid as "logo" | "conservation" | "coverage" | "insertion");
+        cb.checked = controller.builtInTracks.includes(tid as (typeof TRACK_IDS)[number]);
       }
       syncCanvasSizes();
       scheduleRender(true, true, true);
@@ -1065,70 +979,61 @@ export function createViewer(
       scheduleRender(false, true, true);
     } else if (ev.type === "view.changed" || ev.type === "tracks.changed") {
       paletteSelect.value = controller.palette;
-      syncLayoutChrome();
+      syncChrome();
     }
   });
 
-  // Observe container resize for responsive Auto presentation
   let resizeObserver: ResizeObserver | null = null;
   if (typeof ResizeObserver !== "undefined") {
-    resizeObserver = new ResizeObserver(() => {
-      syncLayoutChrome();
-    });
+    resizeObserver = new ResizeObserver(() => syncChrome());
     resizeObserver.observe(root);
   }
 
-  // Browser-side PNG export (renders SVG onto Canvas + injects exact pHYs DPI chunk!)
   async function exportPngBlob(dpi: 300 | 600 = 300, overrides?: Partial<FigureSpec>): Promise<Blob> {
     const svgRes = controller.exportSvg(overrides);
     const scale = dpi / 96;
     const outW = Math.min(16_384, Math.max(1, Math.round(svgRes.widthPx * scale)));
     const outH = Math.min(16_384, Math.max(1, Math.round(svgRes.heightPx * scale)));
-
-    const svgBlob = new Blob([svgRes.svg], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(svgBlob);
+    const url = URL.createObjectURL(new Blob([svgRes.svg], { type: "image/svg+xml" }));
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
         const i = new Image();
         i.onload = () => resolve(i);
-        i.onerror = () => reject(new Error("Failed to rasterize SVG in browser"));
+        i.onerror = () => reject(new Error("SVG rasterize failed"));
         i.src = url;
       });
-      const c = document.createElement("canvas");
+      const c = el("canvas");
       c.width = outW;
       c.height = outH;
-      const ctx = c.getContext("2d")!;
-      ctx.drawImage(img, 0, 0, outW, outH);
+      c.getContext("2d")!.drawImage(img, 0, 0, outW, outH);
       const rawBlob = await new Promise<Blob>((resolve, reject) => {
-        c.toBlob((b) => (b ? resolve(b) : reject(new Error("Canvas toBlob failed"))), "image/png");
+        c.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob failed"))), "image/png");
       });
-      const buf = new Uint8Array(await rawBlob.arrayBuffer());
-      const withPhys = injectPngPhysChunk(buf, dpi);
+      const withPhys = injectPngPhysChunk(new Uint8Array(await rawBlob.arrayBuffer()), dpi);
       return new Blob([withPhys.buffer as ArrayBuffer], { type: "image/png" });
     } finally {
       URL.revokeObjectURL(url);
     }
   }
 
-  // Initial sync & optional immediate load
-  syncLayoutChrome();
+  syncChrome();
   if (options.source !== undefined) {
     void controller
       .load(options.source, { format: options.format ?? "auto" })
       .then(() => {
         if (options.tracks) {
-          for (const t of options.tracks) controller.dispatch({ type: "track.add", track: t });
+          for (const t of options.tracks) disp({ type: "track.add", track: t });
         }
       })
       .catch(() => {
-        // Error banner & subscribers are notified by controller's "error" event
+        // Error banner & subscribers notified via controller "error" event
       });
   }
 
   return {
     controller,
     root,
-    dispatch: (action) => controller.dispatch(action),
+    dispatch: disp,
     subscribe: (listener) => controller.subscribe(listener),
     setThemeTokens: (tokens) => applyThemeTokens(root, tokens),
     exportState: () => controller.exportState(),

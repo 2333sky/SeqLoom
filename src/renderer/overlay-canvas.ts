@@ -53,7 +53,7 @@ export class OverlayCanvasRenderer {
       const { visibleRow, visibleCol } = state.hoveredCell;
       const hx = viewport.colToViewportX(visibleCol);
       const hy = viewport.rowToViewportY(visibleRow);
-      ctx.fillStyle = theme.hoverFill ?? "rgba(37, 99, 235, 0.08)";
+      ctx.fillStyle = theme.hoverFill ?? "#0f766e14";
       if (hx + cellW >= 0 && hx <= vw) {
         ctx.fillRect(hx, 0, cellW, vh);
         drawCalls++;
@@ -67,8 +67,8 @@ export class OverlayCanvasRenderer {
     // 2. Selection highlight
     const sel = state.selection;
     if (sel) {
-      const selFill = theme.selectionFill ?? "rgba(37, 99, 235, 0.16)";
-      const selStroke = theme.selectionStroke ?? "#2563eb";
+      const selFill = theme.selectionFill ?? "#0f766e24";
+      const selStroke = theme.selectionStroke ?? "#0f766e";
       if (sel.kind === "column") {
         const vc = projection.colToVisible[sel.column];
         if (vc !== undefined && vc >= 0) {
@@ -83,7 +83,7 @@ export class OverlayCanvasRenderer {
           }
         }
       } else if (sel.kind === "row") {
-        const vr = findVisibleRow(projection, sel.origRow);
+        const vr = projection.visibleRows.indexOf(sel.origRow);
         if (vr >= 0) {
           const sy = viewport.rowToViewportY(vr);
           if (sy + cellH >= 0 && sy <= vh) {
@@ -97,26 +97,34 @@ export class OverlayCanvasRenderer {
         }
       } else if (sel.kind === "cell") {
         const vc = projection.colToVisible[sel.column];
-        const vr = findVisibleRow(projection, sel.origRow);
+        const vr = projection.visibleRows.indexOf(sel.origRow);
         if (vc !== undefined && vc >= 0 && vr >= 0) {
           const sx = viewport.colToViewportX(vc);
           const sy = viewport.rowToViewportY(vr);
-          ctx.fillStyle = selFill;
-          ctx.fillRect(sx, sy, cellW, cellH);
-          ctx.strokeStyle = selStroke;
-          ctx.lineWidth = 2;
+          // Subtle row/col crosshair wash for selected cell
+          ctx.fillStyle = theme.hoverFill ?? "#0f766e0f";
+          ctx.fillRect(sx, 0, cellW, vh);
+          ctx.fillRect(0, sy, vw, cellH);
+          // Crisp dual-ring frame so selected cell reads cleanly over vivid Clustal colors
+          ctx.strokeStyle = "#ffffff";
+          ctx.lineWidth = 3;
           ctx.strokeRect(sx + 1, sy + 1, Math.max(1, cellW - 2), Math.max(1, cellH - 2));
-          drawCalls += 2;
+          ctx.strokeStyle = selStroke;
+          ctx.lineWidth = 1.75;
+          ctx.strokeRect(sx + 0.75, sy + 0.75, Math.max(1, cellW - 1.5), Math.max(1, cellH - 1.5));
+          drawCalls += 4;
         }
       } else if (sel.kind === "insertion-boundary") {
         // Highlight boundary between afterMatchColumn and afterMatchColumn + 1 without faking a match column
-        const bx = this.#resolveBoundaryX(viewport, projection, sel.afterMatchColumn);
+        const b = sel.afterMatchColumn;
+        const vc = projection.colToVisible[b === 0 ? 1 : b];
+        const bx = vc !== undefined && vc >= 0 ? viewport.colToViewportX(vc) + (b === 0 ? 0 : cellW) : null;
         if (bx !== null && bx >= 0 && bx <= vw) {
-          ctx.strokeStyle = theme.insertionStroke ?? "#ea580c";
+          ctx.strokeStyle = theme.insertionStroke ?? "#d97706";
           ctx.lineWidth = 2;
           ctx.beginPath();
           if (sel.origRow !== undefined) {
-            const vr = findVisibleRow(projection, sel.origRow);
+            const vr = projection.visibleRows.indexOf(sel.origRow);
             if (vr >= 0) {
               const sy = viewport.rowToViewportY(vr);
               ctx.moveTo(bx, sy);
@@ -132,40 +140,30 @@ export class OverlayCanvasRenderer {
       }
     }
 
-    // 3. Keyboard focus ring
-    if (state.focusedCell) {
+    // 3. Keyboard focus ring (only when distinct from active cell selection)
+    if (
+      state.focusedCell &&
+      !(
+        sel?.kind === "cell" &&
+        sel.origRow === state.focusedCell.origRow &&
+        sel.column === state.focusedCell.column
+      )
+    ) {
       const vc = projection.colToVisible[state.focusedCell.column];
-      const vr = findVisibleRow(projection, state.focusedCell.origRow);
+      const vr = projection.visibleRows.indexOf(state.focusedCell.origRow);
       if (vc !== undefined && vc >= 0 && vr >= 0) {
-        const fx = viewport.colToViewportX(vc);
-        const fy = viewport.rowToViewportY(vr);
-        ctx.strokeStyle = theme.focusStroke ?? "#0f172a";
-        ctx.lineWidth = 2;
-        ctx.strokeRect(fx + 1, fy + 1, Math.max(1, cellW - 2), Math.max(1, cellH - 2));
+        ctx.strokeStyle = theme.focusStroke ?? "#171717";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(
+          viewport.colToViewportX(vc) + 1,
+          viewport.rowToViewportY(vr) + 1,
+          Math.max(1, cellW - 2),
+          Math.max(1, cellH - 2),
+        );
         drawCalls++;
       }
     }
 
     return drawCalls;
   }
-
-  #resolveBoundaryX(viewport: ViewportGeometry, projection: Projection, boundary: number): number | null {
-    if (boundary === 0) {
-      const vc = projection.colToVisible[1];
-      return vc !== undefined && vc >= 0 ? viewport.colToViewportX(vc) : null;
-    }
-    const vc = projection.colToVisible[boundary];
-    if (vc !== undefined && vc >= 0) {
-      return viewport.colToViewportX(vc) + viewport.cellWidth;
-    }
-    return null;
-  }
-}
-
-function findVisibleRow(projection: Projection, origRow: number): number {
-  const rows = projection.visibleRows;
-  for (let i = 0; i < rows.length; i++) {
-    if (rows[i] === origRow) return i;
-  }
-  return -1;
 }

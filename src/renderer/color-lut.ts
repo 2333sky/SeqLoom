@@ -105,6 +105,13 @@ export class PaletteColorLUT {
     }
   }
 
+  #set(bgCss: string, abgr: number, fgTone: ForegroundTone = 0): FastCellColor {
+    this.#scratch.bgCss = bgCss;
+    this.#scratch.abgr = abgr;
+    this.#scratch.fgTone = fgTone;
+    return this.#scratch;
+  }
+
   /**
    * Resolves cell color for any Tier 1/2/3 palette.
    * Note: returns a shared scratch object — consume fields immediately within the render loop.
@@ -116,87 +123,42 @@ export class PaletteColorLUT {
     colStats?: ColumnStatistics,
   ): FastCellColor {
     if (this.isStatic) {
-      this.#scratch.bgCss = this.bgCss[code] ?? "#e2e8f0";
-      this.#scratch.abgr = this.bgAbgr[code] ?? UNKNOWN_ABGR;
-      this.#scratch.fgTone = (this.fgTone[code] ?? 0) as ForegroundTone;
-      return this.#scratch;
+      return this.#set(
+        this.bgCss[code] ?? "#e2e8f0",
+        this.bgAbgr[code] ?? UNKNOWN_ABGR,
+        (this.fgTone[code] ?? 0) as ForegroundTone,
+      );
     }
 
-    if (code === CODE_GAP) {
-      this.#scratch.bgCss = "transparent";
-      this.#scratch.abgr = GAP_SOLID_ABGR;
-      this.#scratch.fgTone = 0;
-      return this.#scratch;
-    }
-    if (code === CODE_STOP) {
-      this.#scratch.bgCss = "#fecaca";
-      this.#scratch.abgr = STOP_ABGR;
-      this.#scratch.fgTone = 0;
-      return this.#scratch;
-    }
-    if (code < CODE_STANDARD_MIN || code > CODE_STANDARD_MAX) {
-      this.#scratch.bgCss = "#e2e8f0";
-      this.#scratch.abgr = UNKNOWN_ABGR;
-      this.#scratch.fgTone = 0;
-      return this.#scratch;
-    }
+    if (code === CODE_GAP) return this.#set("transparent", GAP_SOLID_ABGR);
+    if (code === CODE_STOP) return this.#set("#fecaca", STOP_ABGR);
+    if (code < CODE_STANDARD_MIN || code > CODE_STANDARD_MAX) return this.#set("#e2e8f0", UNKNOWN_ABGR);
 
     if (this.palette === "conservation") {
       const bin = Math.max(0, Math.min(255, Math.round(conservationVal * 255)));
-      this.#scratch.bgCss = PaletteColorLUT.#consCss[bin];
-      this.#scratch.abgr = PaletteColorLUT.#consAbgr[bin];
-      this.#scratch.fgTone = PaletteColorLUT.#consTone[bin] as ForegroundTone;
-      return this.#scratch;
+      return this.#set(
+        PaletteColorLUT.#consCss[bin],
+        PaletteColorLUT.#consAbgr[bin],
+        PaletteColorLUT.#consTone[bin] as ForegroundTone,
+      );
     }
 
     if (this.palette === "identity") {
-      if (refCode < CODE_STANDARD_MIN || refCode > CODE_STANDARD_MAX) {
-        this.#scratch.bgCss = "#f1f5f9";
-        this.#scratch.abgr = packRgba(241, 245, 249, 255);
-        this.#scratch.fgTone = 0;
-      } else if (code === refCode) {
-        this.#scratch.bgCss = "#f1f5f9";
-        this.#scratch.abgr = packRgba(241, 245, 249, 255);
-        this.#scratch.fgTone = 0;
-      } else {
-        this.#scratch.bgCss = "#fde047";
-        this.#scratch.abgr = packRgba(253, 224, 71, 255);
-        this.#scratch.fgTone = 0;
+      if (refCode < CODE_STANDARD_MIN || refCode > CODE_STANDARD_MAX || code === refCode) {
+        return this.#set("#f1f5f9", hexToAbgr("#f1f5f9"));
       }
-      return this.#scratch;
+      return this.#set("#fde047", hexToAbgr("#fde047"));
     }
 
     if (this.palette === "blosum62") {
       const score = blosum62Score(code, refCode);
-      if (score === null) {
-        this.#scratch.bgCss = "#e2e8f0";
-        this.#scratch.abgr = UNKNOWN_ABGR;
-        this.#scratch.fgTone = 0;
-      } else if (code === refCode) {
-        this.#scratch.bgCss = "#1d4ed8";
-        this.#scratch.abgr = packRgba(29, 78, 216, 255);
-        this.#scratch.fgTone = 1;
-      } else if (score >= 2) {
-        this.#scratch.bgCss = "#60a5fa";
-        this.#scratch.abgr = packRgba(96, 165, 250, 255);
-        this.#scratch.fgTone = 0;
-      } else if (score >= 0) {
-        this.#scratch.bgCss = "#dbeafe";
-        this.#scratch.abgr = packRgba(219, 234, 254, 255);
-        this.#scratch.fgTone = 0;
-      } else {
-        this.#scratch.bgCss = "#fee2e2";
-        this.#scratch.abgr = packRgba(254, 226, 226, 255);
-        this.#scratch.fgTone = 0;
-      }
-      return this.#scratch;
+      if (score === null) return this.#set("#e2e8f0", UNKNOWN_ABGR);
+      const hex = code === refCode ? "#1d4ed8" : score >= 2 ? "#60a5fa" : score >= 0 ? "#dbeafe" : "#fee2e2";
+      return this.#set(hex, hexToAbgr(hex), code === refCode ? 1 : 0);
     }
 
     // ClustalX (uses columnStats if provided, otherwise falls back to static Clustal)
     const c = resolveCellColor("clustalx", { code, columnStats: colStats });
-    this.#scratch.bgCss = c.bg;
-    this.#scratch.abgr = c.bg === "#ffffff" ? packRgba(255, 255, 255, 255) : hexToAbgr(c.bg);
-    this.#scratch.fgTone = c.fg === "#ffffff" ? 1 : 0;
-    return this.#scratch;
+    return this.#set(c.bg, hexToAbgr(c.bg), c.fg === "#ffffff" ? 1 : 0);
   }
 }

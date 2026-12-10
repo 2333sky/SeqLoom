@@ -17,6 +17,7 @@ export interface MatrixRenderOptions {
   readonly fontFamily?: string;
   readonly backgroundColor?: string;
   readonly breakLineColor?: string;
+  readonly isDark?: boolean;
 }
 
 export interface RenderFrameMetrics {
@@ -209,7 +210,8 @@ export class MatrixCanvasRenderer {
           batch.push(x, y);
         }
         if (atlasReady) {
-          glyphQueue.push(code, color.fgTone, x, y);
+          const tone = color.bgCss === "transparent" && opts.isDark ? 1 : color.fgTone;
+          glyphQueue.push(code, tone, x, y);
         }
       }
     }

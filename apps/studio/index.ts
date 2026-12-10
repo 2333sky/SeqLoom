@@ -28,7 +28,7 @@ const DEMO_TRACKS: TrackSpec[] = [
   {
     schemaVersion: 1,
     id: "demo:plddt",
-    label: "pLDDT (Demo)",
+    label: "pLDDT",
     binding: { coordinate: "match" },
     provenance: { source: "synthetic-demo", units: "0-100" },
     data: {
@@ -40,39 +40,39 @@ const DEMO_TRACKS: TrackSpec[] = [
       domain: [0, 100],
       display: "line",
     },
-    height: 24,
+    height: 26,
   },
   {
     schemaVersion: 1,
     id: "demo:dssp",
-    label: "DSSP (Demo)",
+    label: "Secondary structure",
     binding: { coordinate: "match" },
     provenance: { source: "synthetic-demo", method: "DSSP" },
     data: {
       kind: "interval",
       spans: [
         { start: 2, end: 5, category: "E", label: "β1", color: "#3b82f6" },
-        { start: 7, end: 11, category: "T", label: "DFG", color: "#10b981" },
-        { start: 18, end: 27, category: "H", label: "α-Helix", color: "#ef4444" },
+        { start: 7, end: 11, category: "T", label: "DFG", color: "#0f766e" },
+        { start: 18, end: 27, category: "H", label: "α-Helix", color: "#dc2626" },
       ],
     },
-    height: 18,
+    height: 22,
   },
   {
     schemaVersion: 1,
     id: "demo:dms",
-    label: "DMS Variants",
+    label: "DMS variants",
     binding: { coordinate: "residue", rowId: "r0" },
     provenance: { source: "synthetic-demo", units: "ddG" },
     data: {
       kind: "marker",
       items: [
         { position: 6, residue: "D", alt: "N", value: -3.2, label: "D6N", color: "#dc2626" },
-        { position: 6, residue: "D", alt: "A", value: -2.9, label: "D6A", color: "#f97316" },
-        { position: 20, residue: "Y", alt: "F", value: -0.4, label: "Y20F", color: "#2563eb" },
+        { position: 6, residue: "D", alt: "A", value: -2.9, label: "D6A", color: "#d97706" },
+        { position: 20, residue: "Y", alt: "F", value: -0.4, label: "Y20F", color: "#0f766e" },
       ],
     },
-    height: 22,
+    height: 24,
   },
 ];
 

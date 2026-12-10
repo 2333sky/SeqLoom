@@ -58,30 +58,30 @@ interface ThemeColors {
 const THEMES: Record<"publication-light" | "transparent" | "dark", ThemeColors> = {
   "publication-light": {
     bg: "#ffffff",
-    text: "#0f172a",
-    muted: "#475569",
-    border: "#cbd5e1",
-    trackBg: "#f8fafc",
-    accent: "#2563eb",
-    breakStroke: "#94a3b8",
+    text: "#171717",
+    muted: "#525252",
+    border: "#d4d4d4",
+    trackBg: "#fafaf9",
+    accent: "#0f766e",
+    breakStroke: "#737373",
   },
   transparent: {
     bg: null,
-    text: "#0f172a",
-    muted: "#475569",
-    border: "#cbd5e1",
-    trackBg: "rgba(248, 250, 252, 0.7)",
-    accent: "#2563eb",
-    breakStroke: "#94a3b8",
+    text: "#171717",
+    muted: "#525252",
+    border: "#d4d4d4",
+    trackBg: "rgba(250, 250, 249, 0.7)",
+    accent: "#0f766e",
+    breakStroke: "#737373",
   },
   dark: {
-    bg: "#0f172a",
-    text: "#f8fafc",
-    muted: "#94a3b8",
-    border: "#334155",
-    trackBg: "#1e293b",
-    accent: "#60a5fa",
-    breakStroke: "#64748b",
+    bg: "#141415",
+    text: "#ededed",
+    muted: "#a1a1a6",
+    border: "#2e2e32",
+    trackBg: "#1c1c1f",
+    accent: "#2dd4bf",
+    breakStroke: "#7c7c84",
   },
 };
 
@@ -107,6 +107,11 @@ function truncateLabel(text: string, maxChars: number): string {
   if (text.length <= maxChars) return text;
   return maxChars > 1 ? `${text.slice(0, maxChars - 1)}…` : text.slice(0, maxChars);
 }
+
+const f2 = (n: number): string => n.toFixed(2);
+const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
+const svgRect = (x: number, y: number, w: number, h: number, fill: string, extra = ""): string =>
+  `<rect x="${f2(x)}" y="${f2(y)}" width="${f2(w)}" height="${f2(h)}"${extra} fill="${fill}"/>`;
 
 /**
  * Pure, zero-DOM publication-quality SVG renderer shared by Browser UI, Node CLI, and MCP.
@@ -332,16 +337,18 @@ export function renderFigureSvg(
 
   // Render Track Bands
   const maxLabelChars = Math.max(8, Math.floor(labelW / 7));
+  const trackBgRect = (y: number, h: number): string =>
+    `<rect x="${matrixX}" y="${y}" width="${matrixRightX - matrixX}" height="${h}" fill="${theme.trackBg}" stroke="${theme.border}" stroke-width="0.5"/>`;
+
   for (const band of trackBands) {
     parts.push(
       `<text x="${matrixX - 10}" y="${band.y + band.h / 2 + 4}" text-anchor="end" class="sl-muted">${escapeXml(truncateLabel(band.label, maxLabelChars))}</text>`,
     );
 
     if (band.id === "logo") {
-      parts.push(`<rect x="${matrixX}" y="${band.y}" width="${matrixRightX - matrixX}" height="${band.h}" fill="${theme.trackBg}" stroke="${theme.border}" stroke-width="0.5"/>`);
+      parts.push(trackBgRect(band.y, band.h));
       for (let vi = 0; vi < numCols; vi++) {
-        const col = projection.visibleCols[vi];
-        const stats = visibleColStats.get(col);
+        const stats = visibleColStats.get(projection.visibleCols[vi]);
         if (!stats || stats.logo.length === 0) continue;
         let stackBottom = band.y + band.h - 1;
         const usableH = band.h - 2;
@@ -352,45 +359,36 @@ export function renderFigureSvg(
           if (!path) continue;
           const yTop = stackBottom - letterH;
           const fill = logoLetterColor(letter.residue, palette);
-          const sx = ((cellW - 1) / 100).toFixed(4);
-          const sy = (letterH / 100).toFixed(4);
           parts.push(
-            `<path d="${path}" fill="${fill}" fill-rule="evenodd" transform="translate(${(colX[vi] + 0.5).toFixed(2)},${yTop.toFixed(2)}) scale(${sx},${sy})"/>`,
+            `<path d="${path}" fill="${fill}" fill-rule="evenodd" transform="translate(${f2(colX[vi] + 0.5)},${f2(yTop)}) scale(${((cellW - 1) / 100).toFixed(4)},${(letterH / 100).toFixed(4)})"/>`,
           );
           stackBottom = yTop;
         }
       }
     } else if (band.id === "conservation" || band.id === "coverage") {
-      parts.push(`<rect x="${matrixX}" y="${band.y}" width="${matrixRightX - matrixX}" height="${band.h}" fill="${theme.trackBg}" stroke="${theme.border}" stroke-width="0.5"/>`);
+      parts.push(trackBgRect(band.y, band.h));
+      const fill = band.id === "conservation" ? theme.accent : "#737373";
       for (let vi = 0; vi < numCols; vi++) {
-        const col = projection.visibleCols[vi];
-        const stats = visibleColStats.get(col);
+        const stats = visibleColStats.get(projection.visibleCols[vi]);
         if (!stats) continue;
         const val = band.id === "conservation" ? stats.conservation : stats.nonGapCoverage;
-        const barH = Math.max(0, Math.min(1, val)) * (band.h - 2);
+        const barH = clamp01(val) * (band.h - 2);
         if (barH <= 0.2) continue;
-        const yTop = band.y + band.h - 1 - barH;
-        parts.push(
-          `<rect x="${(colX[vi] + 0.5).toFixed(2)}" y="${yTop.toFixed(2)}" width="${(cellW - 1).toFixed(2)}" height="${barH.toFixed(2)}" fill="${band.id === "conservation" ? theme.accent : "#0d9488"}"/>`,
-        );
+        parts.push(svgRect(colX[vi] + 0.5, band.y + band.h - 1 - barH, cellW - 1, barH, fill));
       }
     } else if (band.id === "insertion" && insertionStats) {
-      parts.push(`<rect x="${matrixX}" y="${band.y}" width="${matrixRightX - matrixX}" height="${band.h}" fill="${theme.trackBg}" stroke="${theme.border}" stroke-width="0.5"/>`);
+      parts.push(trackBgRect(band.y, band.h));
       for (let vi = 0; vi < numCols; vi++) {
-        const col = projection.visibleCols[vi];
-        // Render insertion boundary right after column `col`
-        const ins = insertionStats[col];
+        const ins = insertionStats[projection.visibleCols[vi]];
         if (!ins?.available || !ins.frequency || ins.frequency <= 0) continue;
         const barH = Math.max(1, ins.frequency * (band.h - 2));
-        const bx = colX[vi] + cellW - 2;
-        parts.push(
-          `<rect x="${bx.toFixed(2)}" y="${(band.y + band.h - 1 - barH).toFixed(2)}" width="3" height="${barH.toFixed(2)}" fill="#ea580c"/>`,
-        );
+        parts.push(svgRect(colX[vi] + cellW - 2, band.y + band.h - 1 - barH, 3, barH, "#ea580c"));
       }
     } else {
       const ext = trackMap.get(band.id);
       if (ext) {
-        renderExternalTrackBand(parts, model, projection, ext, colX, band.y, band.h, cellW, matrixX, matrixRightX, theme, warnings);
+        parts.push(trackBgRect(band.y, band.h));
+        renderExternalTrackBand(parts, model, projection, ext, colX, band.y, band.h, cellW, theme, warnings);
       }
     }
   }
@@ -402,12 +400,10 @@ export function renderFigureSvg(
       const col = projection.visibleCols[vi];
       const isSegEdge = vi === 0 || breakSet.has(vi) || vi === numCols - 1 || breakSet.has(vi + 1);
       if (isSegEdge || col % tickStep === 0) {
-        const cx = colX[vi] + cellW / 2;
+        const cx = f2(colX[vi] + cellW / 2);
         parts.push(
-          `<line x1="${cx.toFixed(2)}" y1="${rulerY + rulerH - 5}" x2="${cx.toFixed(2)}" y2="${rulerY + rulerH - 1}" stroke="${theme.muted}" stroke-width="0.8"/>`,
-        );
-        parts.push(
-          `<text x="${cx.toFixed(2)}" y="${rulerY + rulerH - 7}" text-anchor="middle" class="sl-muted">${col}</text>`,
+          `<line x1="${cx}" y1="${rulerY + rulerH - 5}" x2="${cx}" y2="${rulerY + rulerH - 1}" stroke="${theme.muted}" stroke-width="0.8"/>`,
+          `<text x="${cx}" y="${rulerY + rulerH - 7}" text-anchor="middle" class="sl-muted">${col}</text>`,
         );
       }
     }
@@ -420,28 +416,23 @@ export function renderFigureSvg(
     const ry = matrixY + vr * cellH;
     const isRef = origRow === refRowIndex;
     parts.push(
-      `<text x="${matrixX - 10}" y="${(ry + cellH / 2 + 4).toFixed(2)}" text-anchor="end" class="sl-lbl"${isRef ? ' style="font-weight:700"' : ""}>${escapeXml(truncateLabel(rowMeta.name, maxLabelChars))}</text>`,
+      `<text x="${matrixX - 10}" y="${f2(ry + cellH / 2 + 4)}" text-anchor="end" class="sl-lbl"${isRef ? ' style="font-weight:700"' : ""}>${escapeXml(truncateLabel(rowMeta.name, maxLabelChars))}</text>`,
     );
 
     for (let vi = 0; vi < numCols; vi++) {
       const col = projection.visibleCols[vi];
       const code = model.codeAtUnchecked(origRow, col - 1);
-      const refCode = model.codeAtUnchecked(refRowIndex, col - 1);
       const color = resolveCellColor(palette, {
         code,
         columnStats: visibleColStats.get(col),
-        referenceCode: refCode,
+        referenceCode: model.codeAtUnchecked(refRowIndex, col - 1),
       });
       const x = colX[vi];
-      if (color.bg !== "transparent") {
-        parts.push(
-          `<rect x="${x.toFixed(2)}" y="${ry.toFixed(2)}" width="${cellW.toFixed(2)}" height="${cellH.toFixed(2)}" fill="${color.bg}"/>`,
-        );
-      }
+      if (color.bg !== "transparent") parts.push(svgRect(x, ry, cellW, cellH, color.bg));
       if (cellW >= 7) {
         const ch = code === CODE_GAP ? "-" : codeToChar(code);
         parts.push(
-          `<text x="${(x + cellW / 2).toFixed(2)}" y="${(ry + cellH / 2).toFixed(2)}" class="sl-cell" fill="${color.fg}">${escapeXml(ch)}</text>`,
+          `<text x="${f2(x + cellW / 2)}" y="${f2(ry + cellH / 2)}" class="sl-cell" fill="${color.fg}">${escapeXml(ch)}</text>`,
         );
       }
     }
@@ -452,12 +443,10 @@ export function renderFigureSvg(
     const topY = trackBands.length > 0 ? trackBands[0].y : matrixY;
     const botY = matrixY + matrixH;
     for (const breakVi of projection.columnBreaks) {
-      const bx = colX[breakVi] - breakGapW / 2;
+      const bx = f2(colX[breakVi] - breakGapW / 2);
       parts.push(
-        `<line x1="${bx.toFixed(2)}" y1="${topY}" x2="${bx.toFixed(2)}" y2="${botY}" stroke="${theme.breakStroke}" stroke-width="1.2" stroke-dasharray="3 3"/>`,
-      );
-      parts.push(
-        `<text x="${bx.toFixed(2)}" y="${Math.max(12, matrixY - 6)}" text-anchor="middle" class="sl-muted">//</text>`,
+        `<line x1="${bx}" y1="${topY}" x2="${bx}" y2="${botY}" stroke="${theme.breakStroke}" stroke-width="1.2" stroke-dasharray="3 3"/>`,
+        `<text x="${bx}" y="${Math.max(12, matrixY - 6)}" text-anchor="middle" class="sl-muted">//</text>`,
       );
     }
   }
@@ -497,15 +486,9 @@ function renderExternalTrackBand(
   y: number,
   h: number,
   cellW: number,
-  matrixX: number,
-  matrixRightX: number,
   theme: ThemeColors,
   warnings: string[],
 ): void {
-  parts.push(
-    `<rect x="${matrixX}" y="${y}" width="${matrixRightX - matrixX}" height="${h}" fill="${theme.trackBg}" stroke="${theme.border}" stroke-width="0.5"/>`,
-  );
-
   const projected = projectTrack(model, projection, track);
   if (projected.unmapped.length > 0) {
     warnings.push(
@@ -514,12 +497,8 @@ function renderExternalTrackBand(
   }
 
   const boundaryToX = (boundary: number): number | null => {
-    if (boundary === 0) {
-      const vc = projection.colToVisible[1];
-      return vc !== undefined && vc >= 0 ? colX[vc] : null;
-    }
-    const vc = projection.colToVisible[boundary];
-    return vc !== undefined && vc >= 0 ? colX[vc] + cellW : null;
+    const vc = projection.colToVisible[boundary === 0 ? 1 : boundary];
+    return vc !== undefined && vc >= 0 ? colX[vc] + (boundary === 0 ? 0 : cellW) : null;
   };
 
   if (projected.kind === "scalar" && projected.domain) {
@@ -530,48 +509,37 @@ function renderExternalTrackBand(
       for (const pt of projected.scalarBoundaryPoints) {
         const bx = boundaryToX(pt.boundary);
         if (bx === null) continue;
-        const norm = Math.max(0, Math.min(1, (pt.value - minVal) / span));
-        const barH = Math.max(1, norm * (h - 2));
-        parts.push(
-          `<rect x="${(bx - 1.5).toFixed(2)}" y="${(y + h - 1 - barH).toFixed(2)}" width="3" height="${barH.toFixed(2)}" fill="#ea580c"/>`,
-        );
+        const barH = Math.max(1, clamp01((pt.value - minVal) / span) * (h - 2));
+        parts.push(svgRect(bx - 1.5, y + h - 1 - barH, 3, barH, "#ea580c"));
       }
     } else if (projected.display === "line") {
-      const pts: string[] = [];
-      for (const pt of projected.scalarMatchPoints) {
-        const norm = Math.max(0, Math.min(1, (pt.value - minVal) / span));
+      const pts = projected.scalarMatchPoints.map((pt) => {
         const px = colX[pt.visibleCol] + cellW / 2;
-        const py = y + h - 2 - norm * (h - 4);
-        pts.push(`${px.toFixed(2)},${py.toFixed(2)}`);
-      }
+        const py = y + h - 2 - clamp01((pt.value - minVal) / span) * (h - 4);
+        return `${f2(px)},${f2(py)}`;
+      });
       if (pts.length >= 2) {
         parts.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${theme.accent}" stroke-width="1.5"/>`);
       }
     } else {
       for (const pt of projected.scalarMatchPoints) {
-        const norm = Math.max(0, Math.min(1, (pt.value - minVal) / span));
-        const barH = Math.max(0.5, norm * (h - 2));
-        parts.push(
-          `<rect x="${(colX[pt.visibleCol] + 0.5).toFixed(2)}" y="${(y + h - 1 - barH).toFixed(2)}" width="${(cellW - 1).toFixed(2)}" height="${barH.toFixed(2)}" fill="${theme.accent}"/>`,
-        );
+        const barH = Math.max(0.5, clamp01((pt.value - minVal) / span) * (h - 2));
+        parts.push(svgRect(colX[pt.visibleCol] + 0.5, y + h - 1 - barH, cellW - 1, barH, theme.accent));
       }
     }
   } else if (projected.kind === "interval") {
     for (const seg of projected.intervalSegments) {
       const sx = colX[seg.startVisibleCol];
       const sw = colX[seg.endVisibleCol] + cellW - sx;
-      const fill = sanitizeColor(seg.color, "#6366f1");
-      parts.push(
-        `<rect x="${sx.toFixed(2)}" y="${(y + 2).toFixed(2)}" width="${sw.toFixed(2)}" height="${(h - 4).toFixed(2)}" rx="2" fill="${fill}"/>`,
-      );
+      parts.push(svgRect(sx, y + 2, sw, h - 4, sanitizeColor(seg.color, theme.accent), ' rx="2"'));
       if (seg.label && sw >= 24) {
         parts.push(
-          `<text x="${(sx + sw / 2).toFixed(2)}" y="${(y + h / 2 + 3).toFixed(2)}" text-anchor="middle" style="font-size:9px;fill:#ffffff;font-weight:600">${escapeXml(truncateLabel(seg.label, Math.floor(sw / 6)))}</text>`,
+          `<text x="${f2(sx + sw / 2)}" y="${f2(y + h / 2 + 3)}" text-anchor="middle" style="font-size:9px;fill:#ffffff;font-weight:600">${escapeXml(truncateLabel(seg.label, Math.floor(sw / 6)))}</text>`,
         );
       }
     }
   } else if (projected.kind === "marker") {
-    const countsByKey = new Map<string, number>();
+    const counts = new Map<string, number>();
     for (const mp of projected.markerPoints) {
       let cx: number | null = null;
       let key: string;
@@ -585,11 +553,11 @@ function renderExternalTrackBand(
         continue;
       }
       if (cx === null) continue;
-      const stackIdx = countsByKey.get(key) ?? 0;
-      countsByKey.set(key, stackIdx + 1);
-      const cy = Math.max(y + 4, y + h - 5 - stackIdx * 6);
+      const idx = counts.get(key) ?? 0;
+      counts.set(key, idx + 1);
+      const cy = Math.max(y + 4, y + h - 5 - idx * 6);
       const fill = sanitizeColor(mp.item.color, mp.kind === "boundary" ? "#ea580c" : "#dc2626");
-      parts.push(`<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="2.6" fill="${fill}"/>`);
+      parts.push(`<circle cx="${f2(cx)}" cy="${f2(cy)}" r="2.6" fill="${fill}"/>`);
     }
   }
 }
