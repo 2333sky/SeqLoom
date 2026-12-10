@@ -104,26 +104,16 @@ export class OverlayCanvasRenderer {
         if (vc !== undefined && vc >= 0 && vr >= 0) {
           const sx = viewport.colToViewportX(vc);
           const sy = viewport.rowToViewportY(vr);
-          // Subtle row/col crosshair wash strictly bounded to alignment matrix
-          ctx.fillStyle = theme.hoverFill ?? "#0f766e0f";
+          ctx.fillStyle = theme.hoverFill ?? "#1d4ed810";
           ctx.fillRect(sx, 0, cellW, contentH);
           ctx.fillRect(0, sy, contentW, cellH);
           if (canRound) {
             const rctx = ctx as unknown as CanvasRenderingContext2D;
-            const rad = Math.min(5, cellW / 4, cellH / 4);
-            rctx.save();
             rctx.strokeStyle = selStroke;
-            rctx.globalAlpha = 0.24;
-            rctx.lineWidth = 4.5;
-            rctx.beginPath();
-            rctx.roundRect(sx + 0.5, sy + 0.5, cellW - 1, cellH - 1, rad + 1);
-            rctx.stroke();
-            rctx.globalAlpha = 1;
             rctx.lineWidth = 2;
             rctx.beginPath();
-            rctx.roundRect(sx + 1, sy + 1, cellW - 2, cellH - 2, rad);
+            rctx.roundRect(sx + 1, sy + 1, cellW - 2, cellH - 2, 3);
             rctx.stroke();
-            rctx.restore();
           } else {
             ctx.strokeStyle = selStroke;
             ctx.lineWidth = 2;

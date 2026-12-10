@@ -60,15 +60,17 @@ export interface Canvas2DContextLike {
 
 const DEFAULT_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
-/** Blends a semantic hex hue into a calm ceramic (Light) or luminous jewel-glass (Dark) tile tone. */
+/** Blends a semantic hex hue into a calm Brightfield (#fff) or Darkfield (#0f141e) specimen cell tone. */
 export function mixTileHex(hex: string, isDark: boolean, isBorder: boolean): string {
   if (!hex.startsWith("#") || hex.length !== 7) return hex;
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
-  const base = isDark ? 18 : 255;
-  const a = isDark ? (isBorder ? 0.56 : 0.28) : isBorder ? 0.42 : 0.21;
-  return `rgb(${Math.round(base + (r - base) * a)},${Math.round(base + (g - base) * a)},${Math.round(base + (b - base) * a)})`;
+  const br = isDark ? 15 : 255;
+  const bg = isDark ? 20 : 255;
+  const bb = isDark ? 30 : 255;
+  const a = isDark ? (isBorder ? 0.54 : 0.27) : isBorder ? 0.44 : 0.2;
+  return `rgb(${Math.round(br + (r - br) * a)},${Math.round(bg + (g - bg) * a)},${Math.round(bb + (b - bb) * a)})`;
 }
 
 /**
@@ -229,7 +231,7 @@ export class MatrixCanvasRenderer {
     const pad = tileMode ? 1.5 : 0;
     const rectW = tileMode ? Math.max(2, cellW - pad * 2) : cellW + 0.35;
     const rectH = tileMode ? Math.max(2, cellH - pad * 2) : cellH + 0.35;
-    const rad = Math.min(4.5, rectW / 4, rectH / 4);
+    const rad = Math.min(3, rectW / 4, rectH / 4);
     for (const [bg, coords] of this.#batches) {
       if (coords.length === 0) continue;
       const fill = tintPalette ? mixTileHex(bg, isDark, false) : bg;
