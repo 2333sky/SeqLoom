@@ -84,16 +84,24 @@ export class MinimapCanvasRenderer {
     ctx.clearRect(0, 0, canvasWidth, canvasHeight);
     if (this.#bitmapCanvas) {
       ctx.save();
-      ctx.globalAlpha = 0.86;
+      ctx.globalAlpha = 0.45;
       ctx.imageSmoothingEnabled = false;
       ctx.drawImage(this.#bitmapCanvas, 0, 0, canvasWidth, canvasHeight);
       ctx.restore();
     }
 
     const rect = computeMinimapViewportRect(viewport, canvasWidth, canvasHeight);
+    const rw = Math.max(4, rect.width - 2);
+    const rh = Math.max(4, rect.height - 2);
     ctx.strokeStyle = accentColor;
     ctx.lineWidth = 1.5;
-    ctx.strokeRect(rect.x + 0.75, rect.y + 0.75, Math.max(1, rect.width - 1.5), Math.max(1, rect.height - 1.5));
+    if (typeof ctx.roundRect === "function") {
+      ctx.beginPath();
+      ctx.roundRect(rect.x + 1, rect.y + 1, rw, rh, 3);
+      ctx.stroke();
+    } else {
+      ctx.strokeRect(rect.x + 1, rect.y + 1, rw, rh);
+    }
   }
 
   dispose(): void {

@@ -39,20 +39,19 @@ const STOP_COLOR: CellColor = { bg: "#fecaca", fg: "#991b1b" };
 function groupColors(spec: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const pair of spec.split(" ")) {
-    const [letters, hex] = pair.split(":");
-    for (let i = 0; i < letters.length; i++) out[letters[i]] = `#${hex}`;
+    const [letters, raw] = pair.split(":");
+    const hex = raw.length === 3 ? `#${raw[0]}${raw[0]}${raw[1]}${raw[1]}${raw[2]}${raw[2]}` : `#${raw}`;
+    for (let i = 0; i < letters.length; i++) out[letters[i]] = hex;
   }
   return out;
 }
 
-// Tier 1: Static physicochemical color tables (hex bg)
-const CLUSTAL_BG = groupColors("AILMFWV:80a0f0 KR:f01505 ED:c048c0 NQST:15c015 C:f08080 G:f09048 P:c0c000 HY:15a4a4");
-const TAYLOR_BG = groupColors(
-  "A:ccff00 V:99ff00 I:66ff00 L:33ff00 M:00ff00 F:00ff66 Y:00ffcc W:00ccff H:0066ff R:0000ff K:6600ff N:cc00ff Q:ff00cc S:ff3300 T:ff6600 D:ff0000 E:ff0066 C:ffff00 G:ff9900 P:ffcc00",
-);
-const ZAPPO_BG = groupColors("ILVAM:ffafaf FWY:ffc800 KRH:6464ff DE:ff0000 STNQ:00ff00 PG:ff00ff C:ffff00");
+// Tier 1: Static physicochemical color tables (hex bg — perceptually harmonized Clustal)
+const CLUSTAL_BG = groupColors("AILMFWV:80a0f0 KR:dc4c54 ED:9d5ec2 NQST:2e9e6b C:d96b94 G:e08238 P:b89c2e HY:1f9a9a");
+const TAYLOR_BG = groupColors("A:cf0 V:9f0 I:6f0 L:3f0 M:0f0 F:0f6 Y:0fc W:0cf H:06f R:00f K:60f N:c0f Q:f0c S:f30 T:f60 D:f00 E:f06 C:ff0 G:f90 P:fc0");
+const ZAPPO_BG = groupColors("ILVAM:ffafaf FWY:ffc800 KRH:6464ff DE:f00 STNQ:0f0 PG:f0f C:ff0");
 const HYDROPHOBICITY_BG = groupColors(
-  "I:ad0052 V:c2003d L:c70038 F:d60029 C:db0024 M:e5001a A:ea0015 G:ff0000 T:ff1400 S:ff1f00 W:ff2400 Y:ff3300 P:ff3d00 H:ff5c00 EDQN:ff6600 K:ff7500 R:ff8500",
+  "I:ad0052 V:c2003d L:c70038 F:d60029 C:db0024 M:e5001a A:ea0015 G:f00 T:ff1400 S:ff1f00 W:ff2400 Y:f30 P:ff3d00 H:ff5c00 EDQN:f60 K:ff7500 R:ff8500",
 );
 const CHARGE_BG = groupColors("KR:2563eb H:60a5fa DE:dc2626 ACFGILMNPQSTVWY:e2e8f0");
 const POLARITY_BG = groupColors("DE:ef4444 KRH:3b82f6 NQSTYC:22c55e AGILMFWVP:f59e0b");
@@ -105,18 +104,16 @@ function clustalXColor(ch: string, stats?: ColumnStatistics): CellColor {
   if (!stats || stats.valid === 0) return { bg: "#ffffff", fg: "#334155" };
   const f = (s: string) => sumFreq(stats, s);
   const self = f(ch);
-  let bg: string | null = null;
-  if ("AILMFWV".includes(ch) && (f("AILMFWV") >= 0.6 || self >= 0.5)) bg = "#80a0f0";
-  else if ("KR".includes(ch) && (f("KR") >= 0.6 || self >= 0.5)) bg = "#f01505";
-  else if (ch === "E" && (f("DE") >= 0.6 || f("Q") >= 0.5 || self >= 0.5)) bg = "#c048c0";
-  else if (ch === "D" && (f("DE") >= 0.6 || f("N") >= 0.5 || self >= 0.5)) bg = "#c048c0";
-  else if (ch === "N" && (self >= 0.5 || f("ND") >= 0.85)) bg = "#15c015";
-  else if (ch === "Q" && (self >= 0.5 || f("QEKR") >= 0.85)) bg = "#15c015";
-  else if ("ST".includes(ch) && f("ST") >= 0.5) bg = "#15c015";
-  else if (ch === "C" && self >= 0.85) bg = "#f08080";
-  else if (ch === "G") bg = "#f09048";
-  else if (ch === "P") bg = "#c0c000";
-  else if ("HY".includes(ch) && f("HYWF") >= 0.6) bg = "#15a4a4";
+  const bg =
+    "AILMFWV".includes(ch) && (f("AILMFWV") >= 0.6 || self >= 0.5) ? "#80a0f0"
+    : "KR".includes(ch) && (f("KR") >= 0.6 || self >= 0.5) ? "#f01505"
+    : (ch === "E" && (f("DE") >= 0.6 || f("Q") >= 0.5 || self >= 0.5)) || (ch === "D" && (f("DE") >= 0.6 || f("N") >= 0.5 || self >= 0.5)) ? "#c048c0"
+    : (ch === "N" && (self >= 0.5 || f("ND") >= 0.85)) || (ch === "Q" && (self >= 0.5 || f("QEKR") >= 0.85)) || ("ST".includes(ch) && f("ST") >= 0.5) ? "#15c015"
+    : ch === "C" && self >= 0.85 ? "#f08080"
+    : ch === "G" ? "#f09048"
+    : ch === "P" ? "#c0c000"
+    : "HY".includes(ch) && f("HYWF") >= 0.6 ? "#15a4a4"
+    : null;
   return bg ? withContrast(bg) : { bg: "#ffffff", fg: "#334155" };
 }
 

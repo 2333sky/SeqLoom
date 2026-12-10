@@ -85,22 +85,25 @@ export class A3mFastaStreamParser {
     }
   }
 
+  #parseErr(msg: string, details?: Record<string, unknown>): never {
+    throw new SeqLoomError("PARSE_ERROR", msg, details);
+  }
+
+  #flushIns(): void {
+    if (this.#activeInsBytes.length > 0) {
+      this.#insertions.push({ afterMatchColumn: this.#matchCodes.length, bytes: Uint8Array.from(this.#activeInsBytes) });
+      this.#activeInsBytes.length = 0;
+    }
+  }
+
   feedLine(rawLine: string): void {
     this.#lineNumber++;
-    let line = rawLine;
-    if (this.#lineNumber === 1 && line.charCodeAt(0) === 0xfeff) {
-      line = line.slice(1);
-    }
-    const trimmed = line.trim();
+    const trimmed = (this.#lineNumber === 1 && rawLine.charCodeAt(0) === 0xfeff ? rawLine.slice(1) : rawLine).trim();
     if (!trimmed) return;
 
     this.#currentBlockHasData = true;
-    if (this.#currentBlockIndex !== this.#targetBlockIndex || this.#doneTargetBlock) {
-      // Skip non-target blocks while still counting non-empty blocks
-      return;
-    }
+    if (this.#currentBlockIndex !== this.#targetBlockIndex || this.#doneTargetBlock) return;
 
-    // Handle ColabFold multimer metadata line before the first '>' record in A3M
     if (this.#header === null && trimmed.startsWith("#")) {
       if (this.#format === "a3m") {
         const match = COLABFOLD_HEADER_RE.exec(trimmed);
@@ -111,65 +114,34 @@ export class A3mFastaStreamParser {
           this.#builder.addDiagnostic({
             level: "info",
             code: "COLABFOLD_MULTIMER_HEADER",
-            message: `Parsed ColabFold multimer header with chain lengths [${this.#chainLengths.join(", ")}] and cardinality [${this.#chainCardinality.join(", ")}].`,
+            message: `ColabFold multimer header [${this.#chainLengths.join(",")}] x [${this.#chainCardinality.join(",")}]`,
             details: { chainLengths: this.#chainLengths, cardinality: this.#chainCardinality },
           });
           return;
         }
       }
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Unexpected comment line before first FASTA header at line ${this.#lineNumber}`,
-        { line: this.#lineNumber },
-      );
+      this.#parseErr(`Unexpected comment at line ${this.#lineNumber}`, { line: this.#lineNumber });
     }
 
     if (trimmed.startsWith(">")) {
       this.#flushRecord();
       const header = trimmed.slice(1).trim();
-      if (!header) {
-        throw new SeqLoomError("PARSE_ERROR", `Empty FASTA header at line ${this.#lineNumber}`, {
-          line: this.#lineNumber,
-        });
-      }
+      if (!header) this.#parseErr(`Empty FASTA header at line ${this.#lineNumber}`, { line: this.#lineNumber });
       const spaceIdx = header.search(/\s/);
       this.#header = header;
       this.#name = spaceIdx === -1 ? header : header.slice(0, spaceIdx);
-      this.#matchCodes.length = 0;
-      this.#insertions.length = 0;
-      this.#activeInsBytes.length = 0;
+      this.#matchCodes.length = this.#insertions.length = this.#activeInsBytes.length = 0;
       return;
     }
 
-    if (this.#header === null) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Sequence data encountered before first '>' header at line ${this.#lineNumber}`,
-        { line: this.#lineNumber },
-      );
-    }
+    if (this.#header === null) this.#parseErr(`Sequence before '>' at line ${this.#lineNumber}`, { line: this.#lineNumber });
 
-    // Parse sequence characters in tight ASCII loop
-    if (this.#format === "fasta") {
-      for (let i = 0; i < trimmed.length; i++) {
-        const ch = trimmed.charCodeAt(i);
-        if (ch === 32 || ch === 9) continue; // ignore internal whitespace
-        const code = ch < 128 ? ANYCASE_MATCH_CODE[ch] : CODE_INVALID;
-        if (code === CODE_INVALID) {
-          throw new SeqLoomError(
-            "PARSE_ERROR",
-            `Unsupported residue '${trimmed[i]}' in FASTA sequence '${this.#name}' at line ${this.#lineNumber}`,
-            { line: this.#lineNumber, name: this.#name, char: trimmed[i] },
-          );
-        }
-        this.#matchCodes.push(code);
-      }
-    } else {
-      // A3M mode: uppercase & '-' & '*' are match columns; lowercase [a-z] are insertions; '.' is ignored with diagnostic
-      for (let i = 0; i < trimmed.length; i++) {
-        const ch = trimmed.charCodeAt(i);
-        if (ch === 32 || ch === 9) continue;
-        if (ch === 46 /* '.' */) {
+    const isFasta = this.#format === "fasta";
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed.charCodeAt(i);
+      if (ch === 32 || ch === 9) continue;
+      if (!isFasta) {
+        if (ch === 46) {
           this.#ignoredA3mDots++;
           continue;
         }
@@ -177,42 +149,20 @@ export class A3mFastaStreamParser {
           this.#activeInsBytes.push(ch);
           continue;
         }
-        const code = ch < 128 ? UPPER_MATCH_CODE[ch] : CODE_INVALID;
-        if (code === CODE_INVALID) {
-          throw new SeqLoomError(
-            "PARSE_ERROR",
-            `Unsupported symbol '${trimmed[i]}' in A3M sequence '${this.#name}' at line ${this.#lineNumber}`,
-            { line: this.#lineNumber, name: this.#name, char: trimmed[i] },
-          );
-        }
-        if (this.#activeInsBytes.length > 0) {
-          this.#insertions.push({
-            afterMatchColumn: this.#matchCodes.length,
-            bytes: Uint8Array.from(this.#activeInsBytes),
-          });
-          this.#activeInsBytes.length = 0;
-        }
-        this.#matchCodes.push(code);
       }
+      const code = ch < 128 ? (isFasta ? ANYCASE_MATCH_CODE : UPPER_MATCH_CODE)[ch] : CODE_INVALID;
+      if (code === CODE_INVALID) {
+        this.#parseErr(`Unsupported symbol '${trimmed[i]}' in '${this.#name}' at line ${this.#lineNumber}`, { line: this.#lineNumber, name: this.#name, char: trimmed[i] });
+      }
+      if (!isFasta) this.#flushIns();
+      this.#matchCodes.push(code);
     }
   }
 
   #flushRecord(): void {
     if (this.#header === null) return;
-    if (this.#activeInsBytes.length > 0) {
-      this.#insertions.push({
-        afterMatchColumn: this.#matchCodes.length,
-        bytes: Uint8Array.from(this.#activeInsBytes),
-      });
-      this.#activeInsBytes.length = 0;
-    }
-    if (this.#matchCodes.length === 0) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Record '${this.#name}' has zero match columns`,
-        { name: this.#name },
-      );
-    }
+    this.#flushIns();
+    if (this.#matchCodes.length === 0) this.#parseErr(`Record '${this.#name}' has zero match columns`, { name: this.#name });
     this.#builder.addRow(
       this.#name,
       this.#header,
@@ -221,8 +171,7 @@ export class A3mFastaStreamParser {
     );
     this.#header = null;
     this.#name = "";
-    this.#matchCodes.length = 0;
-    this.#insertions.length = 0;
+    this.#matchCodes.length = this.#insertions.length = 0;
   }
 
   finish(): AlignmentModel {
@@ -235,11 +184,8 @@ export class A3mFastaStreamParser {
     }
 
     if (!this.#doneTargetBlock) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        this.#nonEmptyBlocks === 0
-          ? "Empty alignment input"
-          : `Requested blockIndex ${this.#targetBlockIndex} does not exist (found ${this.#nonEmptyBlocks} block(s))`,
+      this.#parseErr(
+        this.#nonEmptyBlocks === 0 ? "Empty alignment input" : `blockIndex ${this.#targetBlockIndex} out of range (${this.#nonEmptyBlocks})`,
         { blockIndex: this.#targetBlockIndex, blockCount: this.#nonEmptyBlocks },
       );
     }
@@ -248,7 +194,7 @@ export class A3mFastaStreamParser {
       this.#builder.addDiagnostic({
         level: "warning",
         code: "A3M_DOTS_IGNORED",
-        message: `Ignored ${this.#ignoredA3mDots} '.' character(s) in A3M input; dots are not added to match columns.`,
+        message: `Ignored ${this.#ignoredA3mDots} '.' in A3M`,
         details: { count: this.#ignoredA3mDots },
       });
     }
@@ -257,7 +203,7 @@ export class A3mFastaStreamParser {
       this.#builder.addDiagnostic({
         level: "warning",
         code: "MULTI_BLOCK_A3M",
-        message: `Detected ${this.#nonEmptyBlocks} null-separated alignment blocks (MMseqs2/ColabFold format); parsed block ${this.#targetBlockIndex}.`,
+        message: `${this.#nonEmptyBlocks} A3M blocks; parsed #${this.#targetBlockIndex}`,
         details: { blockCount: this.#nonEmptyBlocks, parsedBlock: this.#targetBlockIndex },
       });
     }
@@ -268,7 +214,7 @@ export class A3mFastaStreamParser {
         this.#builder.addDiagnostic({
           level: "warning",
           code: "COLABFOLD_CHAIN_LENGTH_MISMATCH",
-          message: `ColabFold header chainLengths sum (${sum}) does not equal alignment match width (${this.#builder.width}).`,
+          message: `chainLengths sum (${sum}) != width (${this.#builder.width})`,
           details: { chainLengths: this.#chainLengths, sum, width: this.#builder.width },
         });
       }

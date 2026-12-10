@@ -47,19 +47,22 @@ export class OverlayCanvasRenderer {
     let drawCalls = 1;
     const cellW = viewport.cellWidth;
     const cellH = viewport.cellHeight;
+    const contentW = Math.max(0, Math.min(vw, viewport.totalWidth - viewport.scrollX));
+    const contentH = Math.max(0, Math.min(vh, viewport.totalHeight - viewport.scrollY));
+    const canRound = cellW >= 12 && cellH >= 14 && typeof (ctx as unknown as { roundRect?: unknown }).roundRect === "function";
 
-    // 1. Hover crosshair (subtle row/column guide)
+    // 1. Hover crosshair (strictly clamped to active alignment matrix bounds)
     if (state.hoveredCell) {
       const { visibleRow, visibleCol } = state.hoveredCell;
       const hx = viewport.colToViewportX(visibleCol);
       const hy = viewport.rowToViewportY(visibleRow);
       ctx.fillStyle = theme.hoverFill ?? "#0f766e14";
-      if (hx + cellW >= 0 && hx <= vw) {
-        ctx.fillRect(hx, 0, cellW, vh);
+      if (hx + cellW >= 0 && hx <= contentW) {
+        ctx.fillRect(hx, 0, cellW, contentH);
         drawCalls++;
       }
-      if (hy + cellH >= 0 && hy <= vh) {
-        ctx.fillRect(0, hy, vw, cellH);
+      if (hy + cellH >= 0 && hy <= contentH) {
+        ctx.fillRect(0, hy, contentW, cellH);
         drawCalls++;
       }
     }
@@ -73,12 +76,12 @@ export class OverlayCanvasRenderer {
         const vc = projection.colToVisible[sel.column];
         if (vc !== undefined && vc >= 0) {
           const sx = viewport.colToViewportX(vc);
-          if (sx + cellW >= 0 && sx <= vw) {
+          if (sx + cellW >= 0 && sx <= contentW) {
             ctx.fillStyle = selFill;
-            ctx.fillRect(sx, 0, cellW, vh);
+            ctx.fillRect(sx, 0, cellW, contentH);
             ctx.strokeStyle = selStroke;
             ctx.lineWidth = 1.5;
-            ctx.strokeRect(sx + 0.5, 0.5, cellW - 1, vh - 1);
+            ctx.strokeRect(sx + 0.5, 0.5, cellW - 1, Math.max(1, contentH - 1));
             drawCalls += 2;
           }
         }
@@ -86,12 +89,12 @@ export class OverlayCanvasRenderer {
         const vr = projection.visibleRows.indexOf(sel.origRow);
         if (vr >= 0) {
           const sy = viewport.rowToViewportY(vr);
-          if (sy + cellH >= 0 && sy <= vh) {
+          if (sy + cellH >= 0 && sy <= contentH) {
             ctx.fillStyle = selFill;
-            ctx.fillRect(0, sy, vw, cellH);
+            ctx.fillRect(0, sy, contentW, cellH);
             ctx.strokeStyle = selStroke;
             ctx.lineWidth = 1.5;
-            ctx.strokeRect(0.5, sy + 0.5, vw - 1, cellH - 1);
+            ctx.strokeRect(0.5, sy + 0.5, Math.max(1, contentW - 1), cellH - 1);
             drawCalls += 2;
           }
         }
@@ -101,21 +104,34 @@ export class OverlayCanvasRenderer {
         if (vc !== undefined && vc >= 0 && vr >= 0) {
           const sx = viewport.colToViewportX(vc);
           const sy = viewport.rowToViewportY(vr);
-          // Subtle row/col crosshair wash for selected cell
+          // Subtle row/col crosshair wash strictly bounded to alignment matrix
           ctx.fillStyle = theme.hoverFill ?? "#0f766e0f";
-          ctx.fillRect(sx, 0, cellW, vh);
-          ctx.fillRect(0, sy, vw, cellH);
-          // Crisp dual-ring frame so selected cell reads cleanly over vivid Clustal colors
-          ctx.strokeStyle = "#ffffff";
-          ctx.lineWidth = 3;
-          ctx.strokeRect(sx + 1, sy + 1, Math.max(1, cellW - 2), Math.max(1, cellH - 2));
-          ctx.strokeStyle = selStroke;
-          ctx.lineWidth = 1.75;
-          ctx.strokeRect(sx + 0.75, sy + 0.75, Math.max(1, cellW - 1.5), Math.max(1, cellH - 1.5));
+          ctx.fillRect(sx, 0, cellW, contentH);
+          ctx.fillRect(0, sy, contentW, cellH);
+          if (canRound) {
+            const rctx = ctx as unknown as CanvasRenderingContext2D;
+            const rad = Math.min(5, cellW / 4, cellH / 4);
+            rctx.save();
+            rctx.strokeStyle = selStroke;
+            rctx.globalAlpha = 0.24;
+            rctx.lineWidth = 4.5;
+            rctx.beginPath();
+            rctx.roundRect(sx + 0.5, sy + 0.5, cellW - 1, cellH - 1, rad + 1);
+            rctx.stroke();
+            rctx.globalAlpha = 1;
+            rctx.lineWidth = 2;
+            rctx.beginPath();
+            rctx.roundRect(sx + 1, sy + 1, cellW - 2, cellH - 2, rad);
+            rctx.stroke();
+            rctx.restore();
+          } else {
+            ctx.strokeStyle = selStroke;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(sx + 0.75, sy + 0.75, Math.max(1, cellW - 1.5), Math.max(1, cellH - 1.5));
+          }
           drawCalls += 4;
         }
       } else if (sel.kind === "insertion-boundary") {
-        // Highlight boundary between afterMatchColumn and afterMatchColumn + 1 without faking a match column
         const b = sel.afterMatchColumn;
         const vc = projection.colToVisible[b === 0 ? 1 : b];
         const bx = vc !== undefined && vc >= 0 ? viewport.colToViewportX(vc) + (b === 0 ? 0 : cellW) : null;
@@ -132,7 +148,7 @@ export class OverlayCanvasRenderer {
             }
           } else {
             ctx.moveTo(bx, 0);
-            ctx.lineTo(bx, vh);
+            ctx.lineTo(bx, contentH || vh);
           }
           ctx.stroke();
           drawCalls++;

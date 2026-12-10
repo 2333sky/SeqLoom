@@ -16,24 +16,14 @@ export interface StockholmParserOptions {
   readonly sha256?: string;
 }
 
-const SS_COLORS: Record<string, string> = {
-  H: "#ef4444", // alpha-helix
-  G: "#f97316", // 3-10 helix
-  I: "#ec4899", // pi-helix
-  E: "#3b82f6", // beta-strand
-  B: "#60a5fa", // beta-bridge
-  T: "#10b981", // turn
-  S: "#14b8a6", // bend
-};
-
-const SS_LABELS: Record<string, string> = {
-  H: "Helix (H)",
-  G: "3₁₀-Helix (G)",
-  I: "π-Helix (I)",
-  E: "Strand (E)",
-  B: "Bridge (B)",
-  T: "Turn (T)",
-  S: "Bend (S)",
+const SS_META: Record<string, readonly [string, string]> = {
+  H: ["#ef4444", "Helix (H)"],
+  G: ["#f97316", "3₁₀-Helix (G)"],
+  I: ["#ec4899", "π-Helix (I)"],
+  E: ["#3b82f6", "Strand (E)"],
+  B: ["#60a5fa", "Bridge (B)"],
+  T: ["#10b981", "Turn (T)"],
+  S: ["#14b8a6", "Bend (S)"],
 };
 
 function extractSecondaryStructureSpans(ssString: string): IntervalSpan[] {
@@ -43,27 +33,21 @@ function extractSecondaryStructureSpans(ssString: string): IntervalSpan[] {
 
   const flush = (endPos: number): void => {
     if (!runChar) return;
-    spans.push({
-      start: runStart,
-      end: endPos,
-      category: runChar,
-      label: SS_LABELS[runChar] ?? runChar,
-      color: SS_COLORS[runChar],
-    });
+    const meta = SS_META[runChar];
+    spans.push({ start: runStart, end: endPos, category: runChar, label: meta?.[1] ?? runChar, color: meta?.[0] });
     runChar = "";
   };
 
   for (let i = 0; i < ssString.length; i++) {
     const ch = ssString[i].toUpperCase();
-    const isStructured = ch !== "." && ch !== "-" && ch !== "_" && ch !== "~" && ch !== "C" && ch !== " ";
-    if (!isStructured) {
+    if (".-_~C ".includes(ch)) {
       flush(i);
       continue;
     }
     if (ch !== runChar) {
       flush(i);
       runChar = ch;
-      runStart = i + 1; // 1-based match column
+      runStart = i + 1;
     }
   }
   flush(ssString.length);
@@ -96,6 +80,11 @@ export function parseStockholm(
   const rowMap = new Map<string, number[]>();
   const gcMap = new Map<string, string[]>();
   const grSSMap = new Map<string, string[]>();
+  const pushStr = (map: Map<string, string[]>, k: string, v: string): void => {
+    let arr = map.get(k);
+    if (!arr) map.set(k, (arr = []));
+    arr.push(v);
+  };
 
   let sawTerminator = false;
   let extraAlignments = false;
@@ -106,7 +95,6 @@ export function parseStockholm(
 
     if (trimmed === "//") {
       sawTerminator = true;
-      // Check if another Stockholm alignment follows
       for (let k = lineIdx + 1; k < lines.length; k++) {
         if (lines[k].trim() !== "") {
           extraAlignments = true;
@@ -119,92 +107,59 @@ export function parseStockholm(
     if (trimmed.startsWith("#")) {
       if (trimmed.startsWith("#=GC")) {
         const m = GC_LINE_RE.exec(trimmed);
-        if (m) {
-          let parts = gcMap.get(m[1]);
-          if (!parts) {
-            parts = [];
-            gcMap.set(m[1], parts);
-          }
-          parts.push(m[2]);
-        }
+        if (m) pushStr(gcMap, m[1], m[2]);
       } else if (trimmed.startsWith("#=GR")) {
         const m = GR_LINE_RE.exec(trimmed);
-        if (m && m[2] === "SS") {
-          let parts = grSSMap.get(m[1]);
-          if (!parts) {
-            parts = [];
-            grSSMap.set(m[1], parts);
-          }
-          parts.push(m[3]);
-        }
+        if (m && m[2] === "SS") pushStr(grSSMap, m[1], m[3]);
       }
       continue;
     }
 
     const m = SEQ_LINE_RE.exec(trimmed);
-    if (!m) {
-      throw new SeqLoomError("PARSE_ERROR", `Malformed Stockholm sequence line at line ${lineIdx + 1}`, {
-        line: lineIdx + 1,
-      });
-    }
-    const seqName = m[1];
-    const seqChunk = m[2];
+    if (!m) throw new SeqLoomError("PARSE_ERROR", `Malformed Stockholm line ${lineIdx + 1}`, { line: lineIdx + 1 });
+    const [, seqName, seqChunk] = m;
     let codes = rowMap.get(seqName);
     if (!codes) {
-      codes = [];
-      rowMap.set(seqName, codes);
+      rowMap.set(seqName, (codes = []));
       rowOrder.push(seqName);
     }
 
     for (let i = 0; i < seqChunk.length; i++) {
       const ch = seqChunk.charCodeAt(i);
-      if (ch === 46 /* '.' */ || ch === 45 /* '-' */) {
+      if (ch === 46 || ch === 45) {
         codes.push(CODE_GAP);
         continue;
       }
       const code = ch < 128 ? ANYCASE_MATCH_CODE[ch] : CODE_INVALID;
       if (code === CODE_INVALID) {
-        throw new SeqLoomError(
-          "PARSE_ERROR",
-          `Unsupported residue '${seqChunk[i]}' in Stockholm sequence '${seqName}' at line ${lineIdx + 1}`,
-          { line: lineIdx + 1, name: seqName, char: seqChunk[i] },
-        );
+        throw new SeqLoomError("PARSE_ERROR", `Unsupported residue '${seqChunk[i]}' in '${seqName}' at line ${lineIdx + 1}`, { line: lineIdx + 1, name: seqName, char: seqChunk[i] });
       }
       codes.push(code);
     }
   }
 
-  if (!sawTerminator) {
-    throw new SeqLoomError("PARSE_ERROR", "Stockholm alignment missing '//' terminator");
-  }
-  if (rowOrder.length === 0) {
-    throw new SeqLoomError("PARSE_ERROR", "Stockholm alignment contains no sequences");
-  }
+  if (!sawTerminator) throw new SeqLoomError("PARSE_ERROR", "Missing '//' terminator");
+  if (rowOrder.length === 0) throw new SeqLoomError("PARSE_ERROR", "Stockholm contains no sequences");
 
   const builder = new AlignmentBuilder("stockholm", options.limits, options.duplicateNames);
   builder.setSourceInfo({ byteLength: actualBytes, sha256: options.sha256 });
 
-  for (const name of rowOrder) {
-    const codes = rowMap.get(name)!;
-    builder.addRow(name, name, Uint8Array.from(codes));
-  }
+  for (const name of rowOrder) builder.addRow(name, name, Uint8Array.from(rowMap.get(name)!));
 
   if (extraAlignments) {
     builder.addDiagnostic({
       level: "warning",
       code: "STOCKHOLM_MULTI_ALIGNMENT",
-      message: "Input contains multiple Stockholm alignments; parsed the first alignment record.",
+      message: "Multiple Stockholm alignments; parsed first",
     });
   }
 
   const width = builder.width;
-
-  // Convert #=GC SS_cons to built-in interval track
   const ssConsParts = gcMap.get("SS_cons");
   if (ssConsParts) {
     const ssCons = ssConsParts.join("");
     if (ssCons.length === width) {
-      const track: TrackSpec = {
+      builder.addEmbeddedTrack({
         schemaVersion: 1,
         id: "stockholm:SS_cons",
         label: "SS_cons (Stockholm)",
@@ -213,13 +168,12 @@ export function parseStockholm(
         data: { kind: "interval", spans: extractSecondaryStructureSpans(ssCons) },
         visible: true,
         exportVisible: true,
-      };
-      builder.addEmbeddedTrack(track);
+      });
     } else {
       builder.addDiagnostic({
         level: "warning",
         code: "STOCKHOLM_SS_CONS_WIDTH_MISMATCH",
-        message: `Ignored #=GC SS_cons length ${ssCons.length} (alignment width is ${width}).`,
+        message: `Ignored SS_cons length ${ssCons.length} != ${width}`,
       });
     }
   }

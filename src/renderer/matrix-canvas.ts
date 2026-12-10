@@ -60,6 +60,17 @@ export interface Canvas2DContextLike {
 
 const DEFAULT_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
+/** Blends a semantic hex hue into a calm ceramic (Light) or luminous jewel-glass (Dark) tile tone. */
+export function mixTileHex(hex: string, isDark: boolean, isBorder: boolean): string {
+  if (!hex.startsWith("#") || hex.length !== 7) return hex;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const base = isDark ? 18 : 255;
+  const a = isDark ? (isBorder ? 0.56 : 0.28) : isBorder ? 0.42 : 0.21;
+  return `rgb(${Math.round(base + (r - base) * a)},${Math.round(base + (g - base) * a)},${Math.round(base + (b - base) * a)})`;
+}
+
 /**
  * Dual-LOD Canvas2D matrix renderer:
  * - LOD 1 (cellWidth >= 4px): color-batched fillRect + MonochromeGlyphAtlas (56 glyphs).
@@ -185,6 +196,11 @@ export class MatrixCanvasRenderer {
       }
     }
 
+    const tileMode = cellW >= 12 && cellH >= 14;
+    const isDark = opts.isDark === true;
+    const tintPalette = tileMode && palette !== "conservation" && palette !== "identity" && palette !== "blosum62" && palette !== "monochrome";
+    const darkTone = isDark ? 1 : 0;
+
     // Store glyph draw specs flat if atlas is active: [code, fgTone, x, y]
     const glyphQueue: number[] = [];
 
@@ -193,56 +209,68 @@ export class MatrixCanvasRenderer {
       const y = viewport.rowToViewportY(vr);
       for (let i = 0; i < visCols; i++) {
         const code = model.codeAtUnchecked(origRow, colOrigZero[i]);
-        const refCode = refCodes ? refCodes[i] : 0;
-        const color = lut.resolve(
-          code,
-          refCode,
-          colCons[i],
-          colStatsArr ? colStatsArr[i] : undefined,
-        );
+        const color = lut.resolve(code, refCodes ? refCodes[i] : 0, colCons[i], colStatsArr?.[i]);
         const x = colXs[i];
         if (color.bgCss !== "transparent") {
           let batch = this.#batches.get(color.bgCss);
-          if (!batch) {
-            batch = [];
-            this.#batches.set(color.bgCss, batch);
-          }
+          if (!batch) this.#batches.set(color.bgCss, (batch = []));
           batch.push(x, y);
         }
         if (atlasReady) {
-          const tone = color.bgCss === "transparent" && opts.isDark ? 1 : color.fgTone;
-          glyphQueue.push(code, tone, x, y);
+          glyphQueue.push(code, color.bgCss === "transparent" || tintPalette ? darkTone : color.fgTone, x, y);
         }
       }
     }
 
     let drawCalls = 1; // background clear/fill
 
-    // Pass 1: Color-batched background rects (minimal ctx.fillStyle changes)
-    const rectW = cellW + 0.35; // slight overlap avoids subpixel hairline seams at fractional zoom
-    const rectH = cellH + 0.35;
+    // Pass 1: Color-batched rounded ceramic/glass tiles (zoomed) or seamless rects (dense)
+    const canRound = tileMode && typeof (ctx as unknown as { roundRect?: unknown }).roundRect === "function";
+    const pad = tileMode ? 1.5 : 0;
+    const rectW = tileMode ? Math.max(2, cellW - pad * 2) : cellW + 0.35;
+    const rectH = tileMode ? Math.max(2, cellH - pad * 2) : cellH + 0.35;
+    const rad = Math.min(4.5, rectW / 4, rectH / 4);
     for (const [bg, coords] of this.#batches) {
       if (coords.length === 0) continue;
-      ctx.fillStyle = bg;
-      for (let k = 0; k < coords.length; k += 2) {
-        ctx.fillRect(coords[k], coords[k + 1], rectW, rectH);
-        drawCalls++;
+      const fill = tintPalette ? mixTileHex(bg, isDark, false) : bg;
+      ctx.fillStyle = fill;
+      if (canRound) {
+        const rctx = ctx as unknown as CanvasRenderingContext2D;
+        rctx.beginPath();
+        for (let k = 0; k < coords.length; k += 2) rctx.roundRect(coords[k] + pad, coords[k + 1] + pad, rectW, rectH, rad);
+        rctx.fill();
+        if (tintPalette) {
+          rctx.strokeStyle = mixTileHex(bg, isDark, true);
+          rctx.lineWidth = 1;
+          rctx.stroke();
+        }
+        drawCalls += 2;
+      } else {
+        for (let k = 0; k < coords.length; k += 2) {
+          ctx.fillRect(coords[k] + pad, coords[k + 1] + pad, rectW, rectH);
+          drawCalls++;
+        }
       }
     }
 
-    // Pass 2: Composite monochrome glyphs from 56-glyph atlas
+    // Pass 2: Composite monochrome glyphs from 56-glyph atlas (gaps rendered softly muted)
     if (atlasReady && this.#atlas.canvas) {
       const atlasCanvas = this.#atlas.canvas;
       const gw = this.#atlas.glyphPhysicalWidth;
       const gh = this.#atlas.glyphPhysicalHeight;
+      const gctx = ctx as unknown as CanvasRenderingContext2D;
+      let prevGap = false;
       for (let k = 0; k < glyphQueue.length; k += 4) {
         const code = glyphQueue[k];
-        const tone = glyphQueue[k + 1];
-        const dx = glyphQueue[k + 2];
-        const dy = glyphQueue[k + 3];
-        ctx.drawImage(atlasCanvas, code * gw, tone * gh, gw, gh, dx, dy, cellW, cellH);
+        const isGap = code === 0;
+        if (isGap !== prevGap) {
+          gctx.globalAlpha = isGap ? 0.32 : 1;
+          prevGap = isGap;
+        }
+        ctx.drawImage(atlasCanvas, code * gw, glyphQueue[k + 1] * gh, gw, gh, glyphQueue[k + 2], glyphQueue[k + 3], cellW, cellH);
         drawCalls++;
       }
+      if (prevGap) gctx.globalAlpha = 1;
     }
 
     // Pass 3: Non-contiguous column break markers

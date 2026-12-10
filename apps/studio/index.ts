@@ -37,10 +37,10 @@ const DEMO_TRACKS: TrackSpec[] = [
         82, 88, 91, 94, 96, 98, 98, 97, 96, 95, 92, 85, 84, 88,
         90, 91, 93, 95, 96, 97, 96, 94, 93, 91, 89, 86, 84, 80,
       ],
-      domain: [0, 100],
+      domain: [70, 100],
       display: "line",
     },
-    height: 26,
+    height: 32,
   },
   {
     schemaVersion: 1,
@@ -51,12 +51,12 @@ const DEMO_TRACKS: TrackSpec[] = [
     data: {
       kind: "interval",
       spans: [
-        { start: 2, end: 5, category: "E", label: "β1", color: "#3b82f6" },
+        { start: 2, end: 5, category: "E", label: "β1", color: "#4f80d8" },
         { start: 7, end: 11, category: "T", label: "DFG", color: "#0f766e" },
-        { start: 18, end: 27, category: "H", label: "α-Helix", color: "#dc2626" },
+        { start: 18, end: 27, category: "H", label: "α-Helix", color: "#dc4c54" },
       ],
     },
-    height: 22,
+    height: 24,
   },
   {
     schemaVersion: 1,
@@ -67,12 +67,12 @@ const DEMO_TRACKS: TrackSpec[] = [
     data: {
       kind: "marker",
       items: [
-        { position: 6, residue: "D", alt: "N", value: -3.2, label: "D6N", color: "#dc2626" },
-        { position: 6, residue: "D", alt: "A", value: -2.9, label: "D6A", color: "#d97706" },
+        { position: 6, residue: "D", alt: "N", value: -3.2, label: "D6N", color: "#dc4c54" },
+        { position: 6, residue: "D", alt: "A", value: -2.9, label: "D6A", color: "#e08238" },
         { position: 20, residue: "Y", alt: "F", value: -0.4, label: "Y20F", color: "#0f766e" },
       ],
     },
-    height: 24,
+    height: 26,
   },
 ];
 

@@ -28,13 +28,14 @@ export function parseClustal(
     throw new SeqLoomError("LIMIT_EXCEEDED", `Input size (${actualBytes} bytes) exceeds maxBytes limit`);
   }
 
+  const parseErr = (msg: string, details?: Record<string, unknown>): never => {
+    throw new SeqLoomError("PARSE_ERROR", msg, details);
+  };
   const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   let lineIdx = 0;
-
-  // Find first non-empty line -> must be CLUSTAL / MUSCLE header
   while (lineIdx < lines.length && lines[lineIdx].trim() === "") lineIdx++;
   if (lineIdx >= lines.length || !CLUSTAL_HEADER_RE.test(lines[lineIdx].trim())) {
-    throw new SeqLoomError("PARSE_ERROR", "Missing CLUSTAL or MUSCLE header line", { line: lineIdx + 1 });
+    parseErr("Missing CLUSTAL/MUSCLE header", { line: lineIdx + 1 });
   }
   lineIdx++;
 
@@ -48,11 +49,7 @@ export function parseClustal(
   const finishBlock = (): void => {
     if (!inBlock) return;
     if (blockIndex > 0 && rowInBlock !== names.length) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Incomplete Clustal block ${blockIndex + 1}: expected ${names.length} sequences, got ${rowInBlock}`,
-        { block: blockIndex + 1, expected: names.length, actual: rowInBlock },
-      );
+      parseErr(`Incomplete Clustal block ${blockIndex + 1}`, { block: blockIndex + 1, expected: names.length, actual: rowInBlock });
     }
     inBlock = false;
     blockIndex++;
@@ -68,74 +65,36 @@ export function parseClustal(
       continue;
     }
 
-    // Consensus line starts with leading whitespace and contains only *, :, ., or space
     if (/^\s/.test(raw)) {
-      if (/^[\s*:.]+$/.test(raw)) {
-        continue;
-      }
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Unexpected indented line in Clustal block at line ${lineIdx + 1}`,
-        { line: lineIdx + 1 },
-      );
+      if (/^[\s*:.]+$/.test(raw)) continue;
+      parseErr(`Unexpected indented line ${lineIdx + 1}`, { line: lineIdx + 1 });
     }
 
     const match = CLUSTAL_SEQ_LINE_RE.exec(raw);
-    if (!match) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Malformed Clustal sequence line at line ${lineIdx + 1}`,
-        { line: lineIdx + 1 },
-      );
-    }
+    if (!match) throw new SeqLoomError("PARSE_ERROR", `Malformed Clustal line ${lineIdx + 1}`, { line: lineIdx + 1 });
 
     inBlock = true;
-    const seqName = match[1];
-    const seqChunk = match[2];
+    const [, seqName, seqChunk] = match;
 
-    if (expectedBlockChunkWidth === -1) {
-      expectedBlockChunkWidth = seqChunk.length;
-    } else if (seqChunk.length !== expectedBlockChunkWidth) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Unequal Clustal block width for '${seqName}' at line ${lineIdx + 1}: expected ${expectedBlockChunkWidth}, got ${seqChunk.length}`,
-        { line: lineIdx + 1, name: seqName, expected: expectedBlockChunkWidth, actual: seqChunk.length },
-      );
+    if (expectedBlockChunkWidth === -1) expectedBlockChunkWidth = seqChunk.length;
+    else if (seqChunk.length !== expectedBlockChunkWidth) {
+      parseErr(`Unequal block width at line ${lineIdx + 1}`, { line: lineIdx + 1, name: seqName, expected: expectedBlockChunkWidth, actual: seqChunk.length });
     }
 
     let targetCodes: number[];
     if (blockIndex === 0) {
       names.push(seqName);
-      targetCodes = [];
-      chunks.push(targetCodes);
+      chunks.push((targetCodes = []));
     } else {
-      if (rowInBlock >= names.length) {
-        throw new SeqLoomError(
-          "PARSE_ERROR",
-          `Extra sequence '${seqName}' in Clustal block ${blockIndex + 1} at line ${lineIdx + 1}`,
-          { line: lineIdx + 1, name: seqName },
-        );
-      }
-      if (names[rowInBlock] !== seqName) {
-        throw new SeqLoomError(
-          "PARSE_ERROR",
-          `Clustal block ${blockIndex + 1} sequence order mismatch at line ${lineIdx + 1}: expected '${names[rowInBlock]}', got '${seqName}'`,
-          { line: lineIdx + 1, expected: names[rowInBlock], actual: seqName },
-        );
-      }
+      if (rowInBlock >= names.length) parseErr(`Extra sequence '${seqName}' at line ${lineIdx + 1}`, { line: lineIdx + 1, name: seqName });
+      if (names[rowInBlock] !== seqName) parseErr(`Sequence order mismatch at line ${lineIdx + 1}`, { line: lineIdx + 1, expected: names[rowInBlock], actual: seqName });
       targetCodes = chunks[rowInBlock];
     }
 
     for (let i = 0; i < seqChunk.length; i++) {
       const ch = seqChunk.charCodeAt(i);
       const code = ch < 128 ? ANYCASE_MATCH_CODE[ch] : CODE_INVALID;
-      if (code === CODE_INVALID) {
-        throw new SeqLoomError(
-          "PARSE_ERROR",
-          `Unsupported residue '${seqChunk[i]}' in Clustal sequence '${seqName}' at line ${lineIdx + 1}`,
-          { line: lineIdx + 1, name: seqName, char: seqChunk[i] },
-        );
-      }
+      if (code === CODE_INVALID) parseErr(`Unsupported residue '${seqChunk[i]}' at line ${lineIdx + 1}`, { line: lineIdx + 1, name: seqName, char: seqChunk[i] });
       targetCodes.push(code);
     }
 
@@ -143,10 +102,7 @@ export function parseClustal(
   }
 
   finishBlock();
-
-  if (names.length === 0) {
-    throw new SeqLoomError("PARSE_ERROR", "Clustal alignment contains no sequences");
-  }
+  if (names.length === 0) parseErr("Clustal alignment contains no sequences");
 
   const builder = new AlignmentBuilder("clustal", options.limits, options.duplicateNames);
   builder.setSourceInfo({ byteLength: actualBytes, sha256: options.sha256 });

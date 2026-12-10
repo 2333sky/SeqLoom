@@ -6,6 +6,7 @@ import { columnStatistics, type LogoHeightMode } from "../core/statistics.ts";
 import { projectTrack, type TrackSpec } from "../core/tracks.ts";
 import { LOGO_GLYPH_PATHS } from "../export/logo-paths.ts";
 import type { CompactColumnSummary } from "../worker/protocol.ts";
+import { mixTileHex } from "./matrix-canvas.ts";
 import type { ViewportGeometry } from "./viewport.ts";
 
 export interface TrackBandRenderSpec {
@@ -41,6 +42,16 @@ function strokeSeg(ctx: CanvasRenderingContext2D, x1: number, y1: number, x2: nu
   ctx.stroke();
 }
 
+function fillPill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  if (typeof ctx.roundRect === "function" && w >= 4 && h >= 4) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+    ctx.fill();
+  } else {
+    ctx.fillRect(x, y, w, h);
+  }
+}
+
 /**
  * Viewport-clipped Canvas2D Tracks renderer sharing exact X coordinates with MatrixCanvasRenderer.
  * Uses Path2D built from LOGO_GLYPH_PATHS for crisp geometric Sequence Logos matching SVG exports.
@@ -73,12 +84,12 @@ export class TracksCanvasRenderer {
     const palette = opts.palette ?? "clustal";
     const logoMode = opts.logoMode ?? "occupancy-weighted";
     const isDark = opts.isDark === true;
-    const trackBg = opts.backgroundColor ?? (isDark ? "#141415" : "#fafaf9");
-    const border = opts.borderColor ?? (isDark ? "rgba(237,237,237,.08)" : "rgba(23,23,23,.08)");
+    const trackBg = opts.backgroundColor ?? (isDark ? "#121316" : "#ffffff");
+    const border = opts.borderColor ?? (isDark ? "#ffffff12" : "#00000010");
     const accent = opts.accentColor ?? (isDark ? "#2dd4bf" : "#0f766e");
-    const covColor = opts.mutedColor ?? (isDark ? "rgba(161,161,166,.42)" : "rgba(82,82,82,.34)");
+    const covColor = opts.mutedColor ?? (isDark ? "#a1a1aa52" : "#71717a45");
     const insColor = isDark ? "#f59e0b" : "#d97706";
-    const inset = cellW >= 8 ? 1.5 : 0.5;
+    const inset = cellW >= 10 ? 2.5 : cellW >= 6 ? 1.5 : 0.5;
     const barW = Math.max(1, cellW - inset * 2);
 
     const boundaryX = (boundary: number): number | null => {
@@ -104,26 +115,26 @@ export class TracksCanvasRenderer {
       drawCalls += 2;
 
       if (band.kind === "logo") {
-        const usableH = h - 4;
+        const usableH = h - 10;
         for (let vc = colStart; vc < colEnd; vc++) {
           const stats = columnStatistics(model, projection.visibleCols[vc], { logoMode });
           if (stats.logo.length === 0) continue;
           const x = viewport.colToViewportX(vc);
-          let stackBottom = y + h - 2;
+          let stackBottom = y + h - 5;
           for (const letter of stats.logo) {
             const letterH = (letter.height / LOG2_20) * usableH;
             if (letterH < 0.75) continue;
             const yTop = stackBottom - letterH;
             ctx.fillStyle = logoLetterColor(letter.residue, palette);
             const path2d = this.#getLogoPath2D(letter.residue);
-            if (path2d && cellW >= 3) {
+            if (path2d && cellW >= 4) {
               ctx.save();
-              ctx.translate(x + 0.75, yTop);
-              ctx.scale((cellW - 1.5) / 100, letterH / 100);
+              ctx.translate(x + 1.75, yTop);
+              ctx.scale((cellW - 3.5) / 100, letterH / 100);
               ctx.fill(path2d, "evenodd");
               ctx.restore();
             } else {
-              ctx.fillRect(x, yTop, Math.max(1, cellW - 0.5), letterH);
+              ctx.fillRect(x + 0.5, yTop, Math.max(1, cellW - 1), letterH);
             }
             drawCalls++;
             stackBottom = yTop;
@@ -132,13 +143,20 @@ export class TracksCanvasRenderer {
       } else if (band.kind === "conservation" || band.kind === "coverage") {
         const isCons = band.kind === "conservation";
         const arr = isCons ? summary?.conservation : summary?.nonGapCoverage;
-        ctx.fillStyle = isCons ? accent : covColor;
+        if (isCons && typeof ctx.createLinearGradient === "function") {
+          const g = ctx.createLinearGradient(0, y + 3, 0, y + h - 3);
+          g.addColorStop(0, accent);
+          g.addColorStop(1, isDark ? "#2dd4bf55" : "#0f766e44");
+          ctx.fillStyle = g;
+        } else {
+          ctx.fillStyle = isCons ? accent : covColor;
+        }
         for (let vc = colStart; vc < colEnd; vc++) {
           const origCol = projection.visibleCols[vc];
           const val = arr ? arr[origCol - 1] : isCons ? columnStatistics(model, origCol).conservation : columnStatistics(model, origCol).nonGapCoverage;
-          const barH = clamp01(val) * (h - 5);
+          const barH = clamp01(val) * (h - 7);
           if (barH < 0.5) continue;
-          ctx.fillRect(viewport.colToViewportX(vc) + inset, y + h - 2 - barH, barW, barH);
+          fillPill(ctx, viewport.colToViewportX(vc) + inset, y + h - 3 - barH, barW, barH, 2.5);
           drawCalls++;
         }
       } else if (band.kind === "insertion" && summary?.insertionFrequency) {
@@ -146,8 +164,8 @@ export class TracksCanvasRenderer {
         for (let vc = colStart; vc < colEnd; vc++) {
           const freq = summary.insertionFrequency[projection.visibleCols[vc]];
           if (freq <= 0) continue;
-          const barH = Math.max(3, freq * (h - 5));
-          ctx.fillRect(viewport.colToViewportX(vc) + cellW - 1.5, y + h - 2 - barH, 3, barH);
+          const barH = Math.max(4, freq * (h - 6));
+          fillPill(ctx, viewport.colToViewportX(vc) + cellW - 2, y + h - 3 - barH, 3.5, barH, 1.75);
           drawCalls++;
         }
       } else if (band.kind === "external" && band.track) {
@@ -160,8 +178,8 @@ export class TracksCanvasRenderer {
             for (const pt of projected.scalarBoundaryPoints) {
               const bx = boundaryX(pt.boundary);
               if (bx === null) continue;
-              const barH = Math.max(2, clamp01((pt.value - lo) / span) * (h - 5));
-              ctx.fillRect(bx - 1.5, y + h - 2 - barH, 3, barH);
+              const barH = Math.max(3, clamp01((pt.value - lo) / span) * (h - 6));
+              fillPill(ctx, bx - 1.75, y + h - 3 - barH, 3.5, barH, 1.75);
               drawCalls++;
             }
           } else if (projected.display === "line") {
@@ -177,7 +195,7 @@ export class TracksCanvasRenderer {
             for (const pt of projected.scalarMatchPoints) {
               if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
               const px = viewport.colToViewportX(pt.visibleCol) + cellW / 2;
-              const py = y + h - 3 - clamp01((pt.value - lo) / span) * (h - 6);
+              const py = y + h - 4 - clamp01((pt.value - lo) / span) * (h - 9);
               if (pt.visibleCol !== prevVc + 1 && cur.length) {
                 runs.push(cur);
                 cur = [];
@@ -187,22 +205,37 @@ export class TracksCanvasRenderer {
             }
             if (cur.length) runs.push(cur);
 
+            const areaGrad =
+              typeof ctx.createLinearGradient === "function" ? ctx.createLinearGradient(0, y + 3, 0, y + h - 2) : null;
+            if (areaGrad) {
+              areaGrad.addColorStop(0, isDark ? "#2dd4bf38" : "#0f766e2c");
+              areaGrad.addColorStop(1, isDark ? "#2dd4bf00" : "#0f766e00");
+            }
             ctx.strokeStyle = accent;
-            ctx.lineWidth = 1.5;
+            ctx.lineWidth = 1.75;
             ctx.lineJoin = ctx.lineCap = "round";
+            const traceCurve = (pts: [number, number][], startWithMove: boolean) => {
+              if (startWithMove) ctx.moveTo(pts[0][0], pts[0][1]);
+              else ctx.lineTo(pts[0][0], pts[0][1]);
+              for (let i = 1; i < pts.length - 1; i++) {
+                ctx.quadraticCurveTo(pts[i][0], pts[i][1], (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2);
+              }
+              const last = pts[pts.length - 1];
+              ctx.lineTo(last[0], last[1]);
+            };
             for (const run of runs) {
               if (run.length >= 2) {
-                ctx.fillStyle = accent;
-                ctx.globalAlpha = isDark ? 0.14 : 0.11;
+                ctx.fillStyle = areaGrad ?? accent;
+                if (!areaGrad) ctx.globalAlpha = 0.12;
                 ctx.beginPath();
                 ctx.moveTo(run[0][0], y + h - 2);
-                for (const [px, py] of run) ctx.lineTo(px, py);
+                traceCurve(run, false);
                 ctx.lineTo(run[run.length - 1][0], y + h - 2);
                 ctx.fill();
                 ctx.globalAlpha = 1;
               }
               ctx.beginPath();
-              run.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+              traceCurve(run, true);
               ctx.stroke();
               drawCalls += 2;
             }
@@ -210,32 +243,32 @@ export class TracksCanvasRenderer {
             ctx.fillStyle = accent;
             for (const pt of projected.scalarMatchPoints) {
               if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
-              const barH = Math.max(1, clamp01((pt.value - lo) / span) * (h - 5));
-              ctx.fillRect(viewport.colToViewportX(pt.visibleCol) + inset, y + h - 2 - barH, barW, barH);
+              const barH = Math.max(1, clamp01((pt.value - lo) / span) * (h - 7));
+              fillPill(ctx, viewport.colToViewportX(pt.visibleCol) + inset, y + h - 3 - barH, barW, barH, 2.5);
               drawCalls++;
             }
           }
         } else if (projected.kind === "interval") {
-          ctx.font = "600 9.5px system-ui,sans-serif";
+          ctx.font = "600 10px system-ui,sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           for (const seg of projected.intervalSegments) {
             if (seg.endVisibleCol < colStart || seg.startVisibleCol >= colEnd) continue;
-            const sx = viewport.colToViewportX(Math.max(colStart, seg.startVisibleCol)) + 1;
-            const sw = Math.max(2, viewport.colToViewportX(Math.min(colEnd - 1, seg.endVisibleCol)) + cellW - sx - 1);
-            const sy = y + 3;
-            const sh = Math.max(4, h - 6);
-            ctx.fillStyle = seg.color ?? accent;
+            const sx = viewport.colToViewportX(Math.max(colStart, seg.startVisibleCol)) + 1.5;
+            const sw = Math.max(4, viewport.colToViewportX(Math.min(colEnd - 1, seg.endVisibleCol)) + cellW - sx - 1.5);
+            const sy = y + 3.5;
+            const sh = Math.max(6, h - 7);
+            const col = seg.color ?? accent;
+            ctx.fillStyle = mixTileHex(col, isDark, false);
+            fillPill(ctx, sx, sy, sw, sh, 5);
             if (typeof ctx.roundRect === "function" && sw >= 6) {
-              ctx.beginPath();
-              ctx.roundRect(sx, sy, sw, sh, Math.min(3, sh / 2));
-              ctx.fill();
-            } else {
-              ctx.fillRect(sx, sy, sw, sh);
+              ctx.strokeStyle = mixTileHex(col, isDark, true);
+              ctx.lineWidth = 1;
+              ctx.stroke();
             }
             if (seg.label && sw >= 22 && sh >= 10) {
-              ctx.fillStyle = "#fff";
-              ctx.fillText(seg.label, sx + sw / 2, sy + sh / 2 + 0.5, sw - 6);
+              ctx.fillStyle = isDark ? "#f4f4f5" : col;
+              ctx.fillText(seg.label, sx + sw / 2, sy + sh / 2 + 0.5, sw - 8);
             }
             drawCalls++;
           }
@@ -256,18 +289,18 @@ export class TracksCanvasRenderer {
             if (cx === null) continue;
             const idx = counts.get(key) ?? 0;
             counts.set(key, idx + 1);
-            const cy = Math.max(y + 5, y + h - 6 - idx * 7);
-            const col = mp.item.color ?? (mp.kind === "boundary" ? "#d97706" : "#dc2626");
+            const cy = Math.max(y + 6, y + h - 7 - idx * 8);
+            const col = mp.item.color ?? (mp.kind === "boundary" ? "#d97706" : "#dc4c54");
             if (idx === 0) {
               ctx.strokeStyle = col;
-              ctx.lineWidth = 1;
-              strokeSeg(ctx, cx, y + h - 2, cx, cy);
+              ctx.lineWidth = 1.25;
+              strokeSeg(ctx, cx, y + h - 3, cx, cy);
             }
             ctx.fillStyle = col;
             ctx.strokeStyle = trackBg;
-            ctx.lineWidth = 1.25;
+            ctx.lineWidth = 1.5;
             ctx.beginPath();
-            ctx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+            ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
             drawCalls++;

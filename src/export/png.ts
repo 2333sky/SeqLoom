@@ -17,82 +17,56 @@ export interface PngExportResult {
   readonly warnings: readonly string[];
 }
 
-// Standard IEEE 802.3 CRC32 lookup table for PNG chunk integrity
-const CRC32_TABLE = new Uint32Array(256);
-for (let n = 0; n < 256; n++) {
-  let c = n;
-  for (let k = 0; k < 8; k++) {
-    c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  }
-  CRC32_TABLE[n] = c >>> 0;
-}
-
 function crc32(bytes: Uint8Array): number {
   let c = 0xffffffff;
   for (let i = 0; i < bytes.length; i++) {
-    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    c ^= bytes[i];
+    for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
-const PNG_SIG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /**
  * Injects (or replaces) a PNG `pHYs` chunk immediately after `IHDR` so print tools
  * (Illustrator, Word, LaTeX, Preview) read the exact requested physical DPI (300/600/1200).
  */
 export function injectPngPhysChunk(png: Uint8Array, dpi: number): Uint8Array {
-  if (png.length < 33) {
-    throw new SeqLoomError("INVALID_ARGUMENT", "Input is too short to be a valid PNG");
-  }
-  for (let i = 0; i < 8; i++) {
-    if (png[i] !== PNG_SIG[i]) {
-      throw new SeqLoomError("INVALID_ARGUMENT", "Invalid PNG signature");
-    }
+  if (png.length < 33) throw new SeqLoomError("INVALID_ARGUMENT", "Input too short for PNG");
+  const dv = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  if (dv.getUint32(0) !== 0x89504e47 || dv.getUint32(4) !== 0x0d0a1a0a) {
+    throw new SeqLoomError("INVALID_ARGUMENT", "Invalid PNG signature");
   }
 
-  // Pixels per meter: 1 inch = 0.0254 m
   const ppm = Math.round(dpi / 0.0254);
-
-  // Build 21-byte pHYs chunk: 4-byte length (9) + 4-byte type ("pHYs") + 9-byte payload + 4-byte CRC
   const physChunk = new Uint8Array(21);
   const view = new DataView(physChunk.buffer);
-  view.setUint32(0, 9, false);
-  physChunk[4] = 112; // 'p'
-  physChunk[5] = 72;  // 'H'
-  physChunk[6] = 89;  // 'Y'
-  physChunk[7] = 115; // 's'
-  view.setUint32(8, ppm, false);  // pixels per unit X
-  view.setUint32(12, ppm, false); // pixels per unit Y
-  physChunk[16] = 1;              // unit specifier: 1 = meter
-  view.setUint32(17, crc32(physChunk.subarray(4, 17)), false);
+  view.setUint32(0, 9);
+  view.setUint32(4, 0x70485973); // "pHYs"
+  view.setUint32(8, ppm);
+  view.setUint32(12, ppm);
+  physChunk[16] = 1;
+  view.setUint32(17, crc32(physChunk.subarray(4, 17)));
 
-  // Rebuild PNG: signature + IHDR + pHYs + remaining chunks (stripping any existing pHYs)
   const chunks: Uint8Array[] = [png.subarray(0, 8)];
   let offset = 8;
   let inserted = false;
+  let totalLen = 8;
   while (offset + 12 <= png.length) {
-    const chunkLen = new DataView(png.buffer, png.byteOffset + offset, 4).getUint32(0, false);
-    const totalChunkSize = 12 + chunkLen;
-    if (offset + totalChunkSize > png.length) break;
-    const type = String.fromCharCode(
-      png[offset + 4],
-      png[offset + 5],
-      png[offset + 6],
-      png[offset + 7],
-    );
-    if (type !== "pHYs") {
-      chunks.push(png.subarray(offset, offset + totalChunkSize));
-      if (type === "IHDR" && !inserted) {
+    const size = 12 + dv.getUint32(offset);
+    if (offset + size > png.length) break;
+    const tag = dv.getUint32(offset + 4);
+    if (tag !== 0x70485973) {
+      chunks.push(png.subarray(offset, offset + size));
+      totalLen += size;
+      if (tag === 0x49484452 && !inserted) {
         chunks.push(physChunk);
+        totalLen += 21;
         inserted = true;
       }
     }
-    offset += totalChunkSize;
+    offset += size;
   }
 
-  let totalLen = 0;
-  for (const c of chunks) totalLen += c.byteLength;
   const out = new Uint8Array(totalLen);
   let pos = 0;
   for (const c of chunks) {

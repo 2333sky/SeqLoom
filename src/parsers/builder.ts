@@ -95,33 +95,26 @@ export class AlignmentBuilder {
     this.#embeddedTracks.push(track);
   }
 
-  #ensureRowPtrCapacity(needed: number): void {
-    if (needed <= this.#rowPtr.length) return;
-    let nextCap = this.#rowPtr.length;
-    while (nextCap < needed) nextCap *= 2;
-    const next = new Uint32Array(nextCap);
-    next.set(this.#rowPtr);
-    this.#rowPtr = next;
+  #growU32(arr: Uint32Array, used: number, needed: number): Uint32Array {
+    if (needed <= arr.length) return arr;
+    let cap = arr.length;
+    while (cap < needed) cap *= 2;
+    const next = new Uint32Array(cap);
+    next.set(arr.subarray(0, used));
+    return next;
   }
 
   #ensureInsCapacity(needed: number): void {
     if (needed <= this.#afterCol.length) return;
-    let nextCap = this.#afterCol.length;
-    while (nextCap < needed) nextCap *= 2;
-    const nextAfter = new Uint32Array(nextCap);
-    nextAfter.set(this.#afterCol.subarray(0, this.#insCount));
-    this.#afterCol = nextAfter;
-
-    const nextOff = new Uint32Array(nextCap + 1);
-    nextOff.set(this.#strOffset.subarray(0, this.#insCount + 1));
-    this.#strOffset = nextOff;
+    this.#afterCol = this.#growU32(this.#afterCol, this.#insCount, needed);
+    this.#strOffset = this.#growU32(this.#strOffset, this.#insCount + 1, this.#afterCol.length + 1);
   }
 
   #ensureSeqBytesCapacity(needed: number): void {
     if (needed <= this.#seqBytes.length) return;
-    let nextCap = this.#seqBytes.length;
-    while (nextCap < needed) nextCap *= 2;
-    const next = new Uint8Array(nextCap);
+    let cap = this.#seqBytes.length;
+    while (cap < needed) cap *= 2;
+    const next = new Uint8Array(cap);
     next.set(this.#seqBytes.subarray(0, this.#seqByteLen));
     this.#seqBytes = next;
   }
@@ -132,15 +125,16 @@ export class AlignmentBuilder {
     matchCodes: Uint8Array,
     insertions?: readonly RawInsertionInput[],
   ): void {
-    if (!name) {
-      throw new SeqLoomError("PARSE_ERROR", `Empty sequence identifier at row ${this.#rowCount}`);
-    }
+    const parseErr = (msg: string, details?: Record<string, unknown>): never => {
+      throw new SeqLoomError("PARSE_ERROR", msg, details);
+    };
+    const limErr = (msg: string, details?: Record<string, unknown>): never => {
+      throw new SeqLoomError("LIMIT_EXCEEDED", msg, details);
+    };
+    if (!name) parseErr(`Empty sequence identifier at row ${this.#rowCount}`);
     if (this.#seenNames.has(name)) {
       if (this.#duplicatePolicy === "reject") {
-        throw new SeqLoomError("PARSE_ERROR", `Duplicate sequence identifier: ${name}`, {
-          row: this.#rowCount,
-          name,
-        });
+        parseErr(`Duplicate sequence identifier: ${name}`, { row: this.#rowCount, name });
       }
       this.#duplicateNameCount++;
     } else {
@@ -148,93 +142,47 @@ export class AlignmentBuilder {
     }
 
     const rowWidth = matchCodes.length;
-    if (rowWidth === 0) {
-      throw new SeqLoomError("PARSE_ERROR", `Empty match sequence for '${name}' at row ${this.#rowCount}`);
-    }
+    if (rowWidth === 0) parseErr(`Empty match sequence for '${name}' at row ${this.#rowCount}`);
     if (this.#rowCount === 0) {
       if (rowWidth > this.#limits.maxWidth) {
-        throw new SeqLoomError(
-          "LIMIT_EXCEEDED",
-          `Alignment match width ${rowWidth} exceeds maxWidth limit ${this.#limits.maxWidth}`,
-          { width: rowWidth, maxWidth: this.#limits.maxWidth },
-        );
+        limErr(`Alignment match width ${rowWidth} exceeds maxWidth limit ${this.#limits.maxWidth}`, { width: rowWidth, maxWidth: this.#limits.maxWidth });
       }
       this.#slabShift = chooseSlabShift(rowWidth);
       this.#slabRows = 1 << this.#slabShift;
       this.#slabMask = this.#slabRows - 1;
-      if (!Number.isSafeInteger(this.#slabRows * rowWidth)) {
-        throw new SeqLoomError("LIMIT_EXCEEDED", "Slab byte allocation overflows safe integer");
-      }
+      if (!Number.isSafeInteger(this.#slabRows * rowWidth)) limErr("Slab byte allocation overflows safe integer");
       this.#width = rowWidth;
     } else if (rowWidth !== this.#width) {
-      throw new SeqLoomError(
-        "PARSE_ERROR",
-        `Unequal match width for '${name}' at row ${this.#rowCount}: expected ${this.#width}, got ${rowWidth}`,
-        { row: this.#rowCount, name, expected: this.#width, actual: rowWidth },
-      );
+      parseErr(`Unequal match width for '${name}' at row ${this.#rowCount}: expected ${this.#width}, got ${rowWidth}`, { row: this.#rowCount, name, expected: this.#width, actual: rowWidth });
     }
 
     const nextRowCount = this.#rowCount + 1;
-    if (nextRowCount > this.#limits.maxRows) {
-      throw new SeqLoomError(
-        "LIMIT_EXCEEDED",
-        `Row count exceeds maxRows limit ${this.#limits.maxRows}`,
-        { maxRows: this.#limits.maxRows },
-      );
-    }
+    if (nextRowCount > this.#limits.maxRows) limErr(`Row count exceeds maxRows limit ${this.#limits.maxRows}`, { maxRows: this.#limits.maxRows });
     const nextCells = nextRowCount * this.#width;
     if (!Number.isSafeInteger(nextCells) || nextCells > this.#limits.maxCells) {
-      throw new SeqLoomError(
-        "LIMIT_EXCEEDED",
-        `Alignment cell count (${nextCells}) exceeds maxCells limit ${this.#limits.maxCells}`,
-        { cells: nextCells, maxCells: this.#limits.maxCells },
-      );
+      limErr(`Alignment cell count (${nextCells}) exceeds maxCells limit ${this.#limits.maxCells}`, { cells: nextCells, maxCells: this.#limits.maxCells });
     }
 
     const slabIndex = this.#rowCount >> this.#slabShift;
     const rowInSlab = this.#rowCount & this.#slabMask;
-    if (slabIndex >= this.#slabs.length) {
-      this.#slabs.push(new Uint8Array(this.#slabRows * this.#width));
-    }
-    const slab = this.#slabs[slabIndex];
-    slab.set(matchCodes, rowInSlab * this.#width);
+    if (slabIndex >= this.#slabs.length) this.#slabs.push(new Uint8Array(this.#slabRows * this.#width));
+    this.#slabs[slabIndex].set(matchCodes, rowInSlab * this.#width);
 
     let residueLength = 0;
-    for (let c = 0; c < this.#width; c++) {
-      if (isResidueCode(matchCodes[c])) residueLength++;
-    }
+    for (let c = 0; c < this.#width; c++) if (isResidueCode(matchCodes[c])) residueLength++;
 
     if (insertions && insertions.length > 0) {
-      if (this.#format !== "a3m") {
-        throw new SeqLoomError("PARSE_ERROR", `Insertions are only permitted for A3M format, got ${this.#format}`);
-      }
+      if (this.#format !== "a3m") parseErr(`Insertions are only permitted for A3M format, got ${this.#format}`);
       let prevBoundary = -1;
       for (const ins of insertions) {
-        if (
-          !Number.isInteger(ins.afterMatchColumn) ||
-          ins.afterMatchColumn <= prevBoundary ||
-          ins.afterMatchColumn > this.#width ||
-          ins.bytes.length === 0
-        ) {
-          throw new SeqLoomError("PARSE_ERROR", `Invalid insertion boundary ${ins.afterMatchColumn} in row ${this.#rowCount}`);
+        if (!Number.isInteger(ins.afterMatchColumn) || ins.afterMatchColumn <= prevBoundary || ins.afterMatchColumn > this.#width || ins.bytes.length === 0) {
+          parseErr(`Invalid insertion boundary ${ins.afterMatchColumn} in row ${this.#rowCount}`);
         }
         prevBoundary = ins.afterMatchColumn;
         const nextInsCount = this.#insCount + 1;
-        if (nextInsCount > this.#limits.maxInsertions) {
-          throw new SeqLoomError(
-            "LIMIT_EXCEEDED",
-            `Insertion count exceeds maxInsertions limit ${this.#limits.maxInsertions}`,
-            { maxInsertions: this.#limits.maxInsertions },
-          );
-        }
+        if (nextInsCount > this.#limits.maxInsertions) limErr(`Insertion count exceeds maxInsertions limit ${this.#limits.maxInsertions}`, { maxInsertions: this.#limits.maxInsertions });
         const nextSeqByteLen = this.#seqByteLen + ins.bytes.length;
-        if (nextSeqByteLen > this.#limits.maxInsertionBytes) {
-          throw new SeqLoomError(
-            "LIMIT_EXCEEDED",
-            `Insertion bytes (${nextSeqByteLen}) exceed maxInsertionBytes limit ${this.#limits.maxInsertionBytes}`,
-            { maxInsertionBytes: this.#limits.maxInsertionBytes },
-          );
-        }
+        if (nextSeqByteLen > this.#limits.maxInsertionBytes) limErr(`Insertion bytes (${nextSeqByteLen}) exceed maxInsertionBytes limit ${this.#limits.maxInsertionBytes}`, { maxInsertionBytes: this.#limits.maxInsertionBytes });
         this.#ensureInsCapacity(nextInsCount);
         this.#ensureSeqBytesCapacity(nextSeqByteLen);
         this.#afterCol[this.#insCount] = ins.afterMatchColumn;
@@ -246,7 +194,7 @@ export class AlignmentBuilder {
       }
     }
 
-    this.#ensureRowPtrCapacity(nextRowCount + 1);
+    this.#rowPtr = this.#growU32(this.#rowPtr, this.#rowCount + 1, nextRowCount + 1);
     this.#rowPtr[nextRowCount] = this.#insCount;
 
     this.#rows.push({
@@ -267,7 +215,7 @@ export class AlignmentBuilder {
       this.#diagnostics.push({
         level: "warning",
         code: "DUPLICATE_SEQUENCE_NAMES",
-        message: `Input contains ${this.#duplicateNameCount} duplicate sequence name(s); all records were preserved with deterministic row IDs (r0..r${this.#rowCount - 1}).`,
+        message: `${this.#duplicateNameCount} duplicate sequence name(s); preserved as r0..r${this.#rowCount - 1}`,
         details: { duplicateCount: this.#duplicateNameCount },
       });
     }

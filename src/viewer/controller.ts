@@ -427,6 +427,16 @@ export class ViewerController {
     this.#emitView("focus");
   }
 
+  #setZoomValues(cellWidth: number, cellHeight?: number): void {
+    this.viewport.cellWidth = Math.max(0.5, Math.min(40, cellWidth));
+    if (cellHeight !== undefined) this.viewport.cellHeight = Math.max(1, Math.min(40, cellHeight));
+  }
+
+  #emitTracks(reason: string): void {
+    this.#emit({ type: "tracks.changed", trackIds: this.#externalTracks.map((t) => t.id) });
+    this.#emitView(reason);
+  }
+
   /**
    * Executes a serializable ViewerAction.
    * Programmatic `selection.set` defaults to `emit: false` to prevent cross-view event loops.
@@ -446,120 +456,94 @@ export class ViewerController {
         }
         this.#referenceRow = resolved.value;
         this.#rebuildProjection();
-        this.#emitView("reference");
-        return;
+        return this.#emitView("reference");
       }
 
       case "setPalette":
         this.#palette = action.palette;
         if (this.#projection) this.#refreshMinimap();
-        this.#emitView("palette");
-        return;
+        return this.#emitView("palette");
 
       case "setPresentation":
         this.#presentation = action.presentation;
-        this.#emitView("presentation");
-        return;
+        return this.#emitView("presentation");
 
       case "setTheme":
         this.#theme = action.theme;
-        this.#emitView("theme");
-        return;
+        return this.#emitView("theme");
 
       case "setLogoMode":
         this.#logoMode = action.logoMode;
-        this.#emitView("logoMode");
-        return;
+        return this.#emitView("logoMode");
 
       case "setSort":
         this.#sort = action.sort;
         this.#rebuildProjection();
-        this.#emitView("sort");
-        return;
+        return this.#emitView("sort");
 
       case "setFilter":
         this.#filter = { ...action.filter };
         this.#rebuildProjection();
-        this.#emitView("filter");
-        return;
+        return this.#emitView("filter");
 
       case "setZoom":
-        this.viewport.cellWidth = Math.max(0.5, Math.min(40, action.cellWidth));
-        if (action.cellHeight !== undefined) {
-          this.viewport.cellHeight = Math.max(1, Math.min(40, action.cellHeight));
-        }
+        this.#setZoomValues(action.cellWidth, action.cellHeight);
         this.viewport.clampScroll();
-        this.#emitView("zoom");
-        return;
+        return this.#emitView("zoom");
 
       case "setScroll":
         this.viewport.setScroll(action.x, action.y);
-        this.#emitView("scroll");
-        return;
+        return this.#emitView("scroll");
 
       case "selection.set": {
         this.#selection = action.target;
         if (action.focus && action.target && this.#projection) {
           const vp = this.viewport;
-          if (action.target.kind === "column") {
+          if (action.target.kind === "column" || action.target.kind === "cell") {
             const vc = this.#projection.colToVisible[action.target.column];
-            if (vc !== undefined && vc >= 0) {
-              vp.setScroll(Math.max(0, vp.colToVirtualX(vc) - vp.viewportWidth / 2), vp.scrollY);
-            }
-          } else if (action.target.kind === "cell") {
-            this.#focusedCell = { origRow: action.target.origRow, column: action.target.column };
-            const vc = this.#projection.colToVisible[action.target.column];
-            const vr = this.#projection.visibleRows.indexOf(action.target.origRow);
-            if (vc !== undefined && vc >= 0 && vr >= 0) {
-              vp.setScroll(
-                Math.max(0, vp.colToVirtualX(vc) - vp.viewportWidth / 2),
-                Math.max(0, vr * vp.cellHeight - vp.viewportHeight / 2),
-              );
+            if (action.target.kind === "column") {
+              if (vc !== undefined && vc >= 0) vp.setScroll(Math.max(0, vp.colToVirtualX(vc) - vp.viewportWidth / 2), vp.scrollY);
+            } else {
+              this.#focusedCell = { origRow: action.target.origRow, column: action.target.column };
+              const vr = this.#projection.visibleRows.indexOf(action.target.origRow);
+              if (vc !== undefined && vc >= 0 && vr >= 0) {
+                vp.setScroll(
+                  Math.max(0, vp.colToVirtualX(vc) - vp.viewportWidth / 2),
+                  Math.max(0, vr * vp.cellHeight - vp.viewportHeight / 2),
+                );
+              }
             }
           }
         }
-        // Programmatic selection defaults to emit: false!
         if (action.emit === true) this.#emitSelection("api");
-        this.#emitView("selection");
-        return;
+        return this.#emitView("selection");
       }
 
       case "selection.clear":
         this.#selection = null;
         if (action.emit === true) this.#emitSelection("api");
-        this.#emitView("selection.clear");
-        return;
+        return this.#emitView("selection.clear");
 
       case "track.add": {
-        if (!this.#model) {
-          throw new SeqLoomError("INVALID_ARGUMENT", "Cannot add track before an alignment is loaded");
-        }
+        if (!this.#model) throw new SeqLoomError("INVALID_ARGUMENT", "Cannot add track before an alignment is loaded");
         const check = validateTrack(this.#model, action.track);
         if (!check.valid) {
-          throw new SeqLoomError(check.errors[0].code, check.errors[0].message, {
-            trackId: action.track.id,
-            errors: check.errors,
-          });
+          throw new SeqLoomError(check.errors[0].code, check.errors[0].message, { trackId: action.track.id, errors: check.errors });
         }
         const idx = this.#externalTracks.findIndex((t) => t.id === action.track.id);
         if (idx >= 0) this.#externalTracks[idx] = action.track;
         else this.#externalTracks.push(action.track);
-        this.#emit({ type: "tracks.changed", trackIds: this.#externalTracks.map((t) => t.id) });
-        this.#emitView("track.add");
-        return;
+        return this.#emitTracks("track.add");
       }
 
       case "track.remove":
         this.#externalTracks = this.#externalTracks.filter((t) => t.id !== action.trackId);
-        this.#emit({ type: "tracks.changed", trackIds: this.#externalTracks.map((t) => t.id) });
-        this.#emitView("track.remove");
-        return;
+        return this.#emitTracks("track.remove");
 
       case "track.setBuiltIn":
         if (action.visible) this.#builtInTracks.add(action.id);
         else this.#builtInTracks.delete(action.id);
-        this.#emitView("track.setBuiltIn");
-        return;
+        return this.#emitView("track.setBuiltIn");
     }
   }
 
@@ -662,31 +646,21 @@ export class ViewerController {
 
   /**
    * Restores a ViewState@1 snapshot against the currently loaded model, returning
-   * precise applied / skipped / invalid diagnostics (v0.3 P0-1 & P0-2):
-   * - Visual preferences always apply safely.
-   * - Scientific selection, referenceRowId, and record-bound tracks REQUIRE verified
-   *   `seqloom-record@2` identity (`parsedIdentityVersion === 2` + `parsedSha256`, or complete raw
-   *   contract `sha256 + format + blockIndex` with zero metadata conflict).
-   * - Old/missing digest versions report `identity-version-mismatch`; conflicting metadata reports
-   *   `identity-conflict`; missing digests report `identity-unverified`.
-   * - Across different alignments, ONLY `sequence-bound` `residue`-coordinate tracks passing
-   *   `validateTrack()` are eligible for reuse.
+   * precise applied / skipped / invalid diagnostics (v0.3 P0-1 & P0-2).
    */
   restoreState(snapshot: ViewStateV1): StateRestoreReport {
     const applied: string[] = [];
     const skipped: { field: string; reason: string }[] = [];
     const invalid: { field: string; code: "INVALID_ARGUMENT" | "IDENTITY_MISMATCH"; message: string }[] = [];
+    const skip = (field: string, reason: string) => skipped.push({ field, reason });
+    const bad = (field: string, code: "INVALID_ARGUMENT" | "IDENTITY_MISMATCH", message: string) =>
+      invalid.push({ field, code, message });
 
     if (!snapshot || snapshot.schemaVersion !== 1) {
-      invalid.push({
-        field: "schemaVersion",
-        code: "INVALID_ARGUMENT",
-        message: `Unsupported ViewState schemaVersion: ${String((snapshot as { schemaVersion?: unknown })?.schemaVersion)}`,
-      });
+      bad("schemaVersion", "INVALID_ARGUMENT", `Unsupported ViewState schemaVersion: ${String((snapshot as { schemaVersion?: unknown })?.schemaVersion)}`);
       return { applied, skipped, invalid };
     }
 
-    // Visual preferences always apply safely
     this.#palette = snapshot.palette;
     this.#presentation = snapshot.presentation;
     this.#theme = snapshot.theme;
@@ -697,9 +671,9 @@ export class ViewerController {
     applied.push("palette", "presentation", "theme", "logoMode", "sort", "filter", "tracks.builtInVisible");
 
     if (!this.#model) {
-      if (snapshot.selection) skipped.push({ field: "selection", reason: "no-model-loaded" });
-      if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason: "no-model-loaded" });
-      if (snapshot.tracks.external.length > 0) skipped.push({ field: "tracks.external", reason: "no-model-loaded" });
+      if (snapshot.selection) skip("selection", "no-model-loaded");
+      if (snapshot.referenceRowId) skip("referenceRowId", "no-model-loaded");
+      if (snapshot.tracks.external.length > 0) skip("tracks.external", "no-model-loaded");
       return { applied, skipped, invalid };
     }
 
@@ -735,10 +709,9 @@ export class ViewerController {
     }
 
     if (reason !== null) {
-      if (snapshot.referenceRowId) skipped.push({ field: "referenceRowId", reason });
-      if (snapshot.selection) skipped.push({ field: "selection", reason });
+      if (snapshot.referenceRowId) skip("referenceRowId", reason);
+      if (snapshot.selection) skip("selection", reason);
       if (snapshot.tracks.external.length > 0) {
-        // Cross-source restore: ONLY sequence-bound residue tracks with verified sequenceSha256 are eligible (P0-2)
         const kept: TrackSpec[] = [];
         for (const track of snapshot.tracks.external) {
           const b = track.binding;
@@ -748,11 +721,8 @@ export class ViewerController {
             b.mode !== "model-local" &&
             b.mode !== "source-bound" &&
             validateTrack(m, track).valid
-          ) {
-            kept.push(track);
-          } else {
-            skipped.push({ field: `tracks.external[${track.id}]`, reason });
-          }
+          ) kept.push(track);
+          else skip(`tracks.external[${track.id}]`, reason);
         }
         this.#externalTracks = kept;
         if (kept.length > 0) applied.push("tracks.external");
@@ -764,11 +734,7 @@ export class ViewerController {
           this.#referenceRow = idx;
           applied.push("referenceRowId");
         } else {
-          invalid.push({
-            field: "referenceRowId",
-            code: "IDENTITY_MISMATCH",
-            message: `Reference row '${snapshot.referenceRowId}' not found`,
-          });
+          bad("referenceRowId", "IDENTITY_MISMATCH", `Reference row '${snapshot.referenceRowId}' not found`);
         }
       }
 
@@ -776,13 +742,13 @@ export class ViewerController {
       for (const track of snapshot.tracks.external) {
         const check = validateTrack(m, track);
         if (check.valid) this.#externalTracks.push(track);
-        else invalid.push({ field: `tracks.external[${track.id}]`, code: "IDENTITY_MISMATCH", message: check.errors[0].message });
+        else bad(`tracks.external[${track.id}]`, "IDENTITY_MISMATCH", check.errors[0].message);
       }
       if (this.#externalTracks.length > 0) applied.push("tracks.external");
 
       if (snapshot.selection) {
         const selErr = validateSelectionTarget(m, snapshot.selection);
-        if (selErr) invalid.push({ field: "selection", code: "INVALID_ARGUMENT", message: selErr });
+        if (selErr) bad("selection", "INVALID_ARGUMENT", selErr);
         else {
           this.#selection = snapshot.selection;
           applied.push("selection");
@@ -791,8 +757,7 @@ export class ViewerController {
     }
 
     this.#rebuildProjection();
-    this.viewport.cellWidth = Math.max(0.5, Math.min(40, snapshot.zoom.cellWidth));
-    this.viewport.cellHeight = Math.max(1, Math.min(40, snapshot.zoom.cellHeight));
+    this.#setZoomValues(snapshot.zoom.cellWidth, snapshot.zoom.cellHeight);
     this.viewport.setScroll(snapshot.scroll.x, snapshot.scroll.y);
     applied.push("zoom", "scroll");
 
