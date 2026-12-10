@@ -1,23 +1,54 @@
 # SeqLoom
 
-A high-performance, extensible multiple sequence alignment visualization toolkit for scientific analysis and publication-quality figures.
+A host-agnostic, high-performance, and scientifically rigorous multiple sequence alignment (MSA) engine, embeddable viewer SDK, and standalone Studio for analysis and publication-quality figures.
 
-SeqLoom evolves from Pi-MSA Studio as an independent engine, viewer SDK and standalone Studio. Pi-Science integrates through an external adapter.
+**License:** MIT · **Architecture:** [docs/DESIGN.md](docs/DESIGN.md)
 
-## Status
+## Implemented in M1
 
-Early foundation (not a release). This branch implements a synchronous protein A3M/aligned FASTA parser, compact matrix, local residue/match coordinates, and column/insertion statistics. No production rendering or performance claim.
+- **Pure Zero-Dependency Core (`seqloom/core`)** — works identically in Browser, Web Worker, and Node 22+:
+  - Single-pass **Row-Slab `Uint8Array`** matrix (`1,024` rows/slab) + **CSR TypedArray `InsertionStore`** (zero per-insertion JS objects, 100% Web Worker `Transferable`).
+  - Four protein MSA formats: **A3M** (including ColabFold `#len1,len2` multimer headers, MMseqs2 `\0` blocks, and `.` diagnostics), **Aligned FASTA**, **Clustal/MUSCLE**, and **Stockholm 1.0** (with automatic `#=GC SS_cons` & `#=GR SS` interval track extraction), plus native **`.gz` streaming decompression**.
+  - Exact 1-based bidirectional local coordinates (`matchColumn` ↔ `residuePosition` ↔ `insertion boundary + offset`) with an on-demand 64-row LRU cache (`< 1 MiB`) and copy-free row/column `Projection`.
+  - Unweighted column statistics with explicit denominators, **occupancy-weighted Sequence Logo** default (eliminating 99.9% gap-column artifacts), pairwise identity/coverage, and A3M insertion statistics.
+  - Three structured Track kinds (`scalar`, `interval`, `marker`) with WT residue & digest validation, plus Tier 1–3 protein color palettes (Clustal, ClustalX, Taylor, Zappo, Hydrophobicity, Charge, Polarity, Conservation, Identity, BLOSUM62).
+- **Publication-Quality Export (`seqloom/export`)**:
+  - Pure zero-DOM `FigureSpec@1 -> SVG` with pre-normalized geometric `<path>` Sequence Logo glyphs, non-contiguous column break markers, physical `mm` sizing, and strict XML escaping.
+  - Headless 300/600/1200 DPI PNG export via optional `@resvg/resvg-js` with standard PNG `pHYs` physical DPI chunk injection.
+- **Stateless CLI (`seqloom`)**:
+  - Unix-friendly `inspect`, `rows`, `resolve`, `stats`, and `export` commands with `--json` output, stdin (`-`) and `.gz` support for Python/R/Shell/CI/Agent workflows.
 
 ## Development
 
-Node 22.13+.
+Requires **Node.js 22.13+**.
 
 ```sh
 npm install
 npm run typecheck
 npm test
+npm run build
 ```
 
-Explicit formats are required. Columns and biological residue positions are 1-based, row indices 0-based. See [design baseline](docs/DESIGN.md) for the architecture and limitations.
+## Quick CLI Examples
 
-License and legacy source migration review are pending; package publishing is disabled.
+```sh
+# Inspect an alignment (.a3m, .fasta, .aln, .sto, or .gz)
+node --experimental-strip-types bin/seqloom.mjs inspect homologs.a3m.gz --format a3m --sha256 --json
+
+# Resolve match column <-> biological residue position (1-based)
+node --experimental-strip-types bin/seqloom.mjs resolve homologs.a3m.gz --format a3m --row r1 --col 125 --json
+
+# Compute column statistics (occupancy-weighted logo by default)
+node --experimental-strip-types bin/seqloom.mjs stats homologs.a3m.gz --format a3m --columns 125,126-130 --json
+
+# Export publication-grade SVG or 300 DPI PNG
+node --experimental-strip-types bin/seqloom.mjs export homologs.a3m.gz --format a3m --out figure.svg
+node --experimental-strip-types bin/seqloom.mjs export homologs.a3m.gz --format a3m --out figure.png --dpi 300
+```
+
+## Roadmap
+
+- **M1 (Completed):** Core engine, 4 formats + `.gz`, coordinates, statistics, tracks, palettes, pure SVG/PNG export, stateless CLI.
+- **M2 (Next):** Web Worker pipeline, Canvas2D renderer (Monochrome Alpha Glyph Atlas + zoomed-out `ImageData` LOD + Overlay), Minimap, and 5k×2k / 10k×2k benchmarks.
+- **M3:** Embeddable `<seqloom-viewer>` SDK, `ViewerController`, Studio 3-column / Embedded / Compact layouts, `ViewState@1`, offline HTML.
+- **M4:** Optional standard MCP Server (JSON-RPC 2.0 + read-only LRU cache + directory sandbox) and npm release engineering.

@@ -1,10 +1,32 @@
 {
   "name": "seqloom",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "description": "Scientific multiple sequence alignment visualization toolkit",
-  "engines": { "node": ">=22.13.0" },
-  "scripts": { "test": "node --experimental-strip-types --test tests/*.test.mjs", "typecheck": "tsc --noEmit" },
-  "devDependencies": { "typescript": "5.8.3" }
+  "description": "A host-agnostic, high-performance, and scientifically rigorous sequence alignment toolkit for analysis and publication-quality figures.",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "seqloom": "./bin/seqloom.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core/index.ts",
+    "./parsers": "./src/parsers/index.ts",
+    "./export": "./src/export/index.ts"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "optionalDependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "5.8.3"
+  }
 }
