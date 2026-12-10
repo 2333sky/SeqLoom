@@ -1,5 +1,6 @@
 import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
+import { projectTrack } from "../core/tracks.ts";
 import type { FigureSpec } from "../export/figure-spec.ts";
 import { injectPngPhysChunk } from "../export/png.ts";
 import type { SvgExportResult } from "../export/svg.ts";
@@ -37,10 +38,9 @@ export interface SeqLoomViewerInstance {
 }
 
 const GUTTER_W = 180;
-const RULER_H = 26;
-const SERIF = 'Charter,"Bitstream Charter",Georgia,"Noto Serif CJK SC",serif';
-const SANS = '"Helvetica Neue","Liberation Sans","PingFang SC","Noto Sans CJK SC",sans-serif';
-const MONO = '"SF Mono","Liberation Mono","DejaVu Sans Mono",monospace';
+const RULER_H = 28;
+const SANS = '-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","Liberation Sans","PingFang SC","Noto Sans CJK SC",sans-serif';
+const MONO = 'ui-monospace,"SF Mono","Liberation Mono","DejaVu Sans Mono",monospace';
 
 const PALETTES =
   "Clustal,ClustalX,Taylor,Zappo,Hydrophobicity,Charge,Polarity,Conservation,Identity,BLOSUM62,Monochrome".split(",");
@@ -77,8 +77,7 @@ const I_PANELL = `${BOX}M6 3v10`;
 const I_PANELR = `${BOX}M10 3v10`;
 const I_DL = `${TRAY}M5 7l3 3 3-3`;
 const I_FIND = "M7 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM13 13l-3-3";
-const CHEV_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%237b8ba3' stroke-width='1.5'/%3E%3C/svg%3E")`;
-const CHK_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2L5 8.8 9.6 3.5' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")`;
+const CHEV_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238e8e93' stroke-width='1.5'/%3E%3C/svg%3E")`;
 
 function icon(d: string): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
@@ -93,63 +92,59 @@ function icon(d: string): SVGSVGElement {
 
 // Canvas2D palette tuples: [bg, trackBg, text, muted, tick, border, accent, wash, selFill, hoverFill, rowHover, ins]
 const mkCanvas = (bg: string, text: string, muted: string, border: string, acc: string, ins: string, dark: boolean): readonly string[] => [
-  bg, bg, text, muted, `${muted}66`, border,
-  acc, `${acc}${dark ? "22" : "14"}`, `${acc}${dark ? "24" : "18"}`, `${acc}${dark ? "14" : "0d"}`, `${text}0a`, ins,
+  bg, bg, text, muted, dark ? "rgba(235,235,245,0.22)" : "rgba(60,60,67,0.22)", border,
+  acc, `${acc}${dark ? "28" : "18"}`, `${acc}${dark ? "38" : "24"}`, `${acc}${dark ? "14" : "0b"}`, dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.035)", ins,
 ];
-const CANVAS_LIGHT = mkCanvas("#ffffff", "#0f172a", "#526075", "#dce2ea", "#1d4ed8", "#d97706", false);
-const CANVAS_DARK = mkCanvas("#0f141e", "#eef2f7", "#8b99b0", "#243044", "#60a5fa", "#fb923c", true);
+const CANVAS_LIGHT = mkCanvas("#ffffff", "#1d1d1f", "#515155", "rgba(60,60,67,0.07)", "#007aff", "#ff9500", false);
+const CANVAS_DARK = mkCanvas("#1c1c1e", "#f5f5f7", "#98989f", "rgba(255,255,255,0.06)", "#0a84ff", "#ff9f0a", true);
 type CanvasColors = readonly string[];
 
 const VIEWER_STYLES =
-  `:host,.sl-root{--sl-bg:#fff;--sl-surface:#f3f5f8;--sl-text:#0f172a;--sl-muted:#526075;--sl-border:#dce2ea;--sl-accent:#1d4ed8;--r:#fff;--h:#e8edf4;--t2:#334155;--bs:#c7d1de;--as:#1d4ed814;--sl-font-sans:${SANS};--sl-font-mono:${MONO};color-scheme:light;display:flex;flex-direction:column;width:100%;height:100%;background:var(--sl-bg);color:var(--sl-text);font:12.5px/1.45 var(--sl-font-sans);font-variant-numeric:tabular-nums;border:1px solid var(--sl-border);overflow:hidden;user-select:none}` +
-  `.sl-root[data-theme=dark]{color-scheme:dark;--sl-bg:#0f141e;--sl-surface:#151c28;--sl-text:#eef2f7;--sl-muted:#8b99b0;--sl-border:#243044;--sl-accent:#60a5fa;--r:#1b2434;--h:#232f44;--t2:#cbd5e1;--bs:#2f3f58;--as:#60a5fa1f}` +
-  `.sl-root *{box-sizing:border-box}.sl-root [hidden]{display:none!important}.sl-root svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}` +
-  `.sl-seg svg,.sl-search svg,.sl-export svg{width:13px;height:13px}` +
-  `.sl-col{display:flex;flex-direction:column}.sl-row{display:flex;align-items:center}.sl-surf{background:var(--sl-surface)}.sl-bb{border-bottom:1px solid var(--sl-border)}` +
-  `.sl-mono,.sl-ins>code{font-family:var(--sl-font-mono)}` +
-  `.sl-cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sl-muted{color:var(--sl-muted);font-size:11.5px}` +
-  `.sl-toolbar{gap:10px;min-height:46px;padding:0 14px;flex-wrap:wrap}` +
-  `.sl-brand{gap:9px;font:700 17px/1 ${SERIF};letter-spacing:-.02em;color:var(--sl-text);padding-right:12px;border-right:1px solid var(--sl-border)}` +
-  `.sl-brand::before{content:"";width:2.5px;height:15px;background:var(--sl-accent);border-radius:1px}` +
-  `.sl-meta{color:var(--sl-muted);font-size:12px;margin-right:4px}.sl-spacer{flex:1}` +
-  `.sl-btn,.sl-seg,.sl-root select,.sl-root input[type=text]{height:28px;background:var(--r);color:var(--sl-text);border:1px solid var(--bs);border-radius:4px;font:inherit;font-weight:500}` +
-  `.sl-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;cursor:pointer;white-space:nowrap}.sl-btn:hover,.sl-check:hover{background:var(--h)}` +
-  `.sl-btn:focus-visible,.sl-root select:focus-visible,.sl-root input:focus-visible,.sl-stage:focus-visible{outline:2px solid var(--sl-accent);outline-offset:-1px}` +
-  `.sl-icon{width:28px;padding:0;color:var(--t2)}.sl-icon:hover{color:var(--sl-text)}.sl-btn[data-active=true]{background:var(--h);border-color:var(--bs);color:var(--sl-text)}` +
-  `.sl-primary{background:var(--sl-accent);color:#fff;border-color:var(--sl-accent)}.sl-primary:hover{filter:brightness(1.08);background:var(--sl-accent)}` +
-  `[data-theme=dark] .sl-primary{color:#0b1120}` +
-  `.sl-seg{overflow:hidden}.sl-seg .sl-btn{height:26px;border:0;border-radius:0;background:0}.sl-seg .sl-btn+.sl-btn{border-left:1px solid var(--sl-border)}.sl-zoom{min-width:46px;padding:0 6px;color:var(--t2);font-size:11.5px}` +
-  `.sl-root select,.sl-root input[type=text]{padding:0 9px;font-weight:400}.sl-root select{cursor:pointer;appearance:none;padding-right:26px;background:var(--r) ${CHEV_BG} no-repeat right 9px center/10px 6px}` +
-  `.sl-root select:hover,.sl-root input[type=text]:hover{border-color:var(--sl-muted)}` +
-  `.sl-search{position:relative}.sl-search svg{position:absolute;left:9px;color:var(--sl-muted);pointer-events:none}.sl-root .sl-search input{width:100%;padding-left:28px}` +
+  `:host,.sl-root{--sl-bg:#fff;--sl-surface:#f2f2f7;--sl-text:#1d1d1f;--sl-muted:#515155;--sl-border:rgba(60,60,67,.1);--sl-accent:#007aff;--af:#0071ec;--at:#0062ce;--c:#fff;--f:rgba(120,120,128,.1);--fh:rgba(120,120,128,.16);--sw:#d8d8de;--g:rgba(246,246,249,.78);--sh:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.035);--sc:0 .5px 1px rgba(0,0,0,.05),0 2px 8px rgba(0,0,0,.025);--e:cubic-bezier(.32,.72,0,1);--sl-font-sans:${SANS};--sl-font-mono:${MONO};color-scheme:light;display:flex;flex-direction:column;width:100%;height:100%;background:var(--sl-surface);color:var(--sl-text);font:13px/1.45 var(--sl-font-sans);font-variant-numeric:tabular-nums;overflow:hidden;user-select:none}` +
+  `.sl-root[data-theme=dark]{color-scheme:dark;--sl-bg:#1c1c1e;--sl-surface:#141416;--sl-text:#f5f5f7;--sl-muted:#98989f;--sl-border:rgba(255,255,255,.08);--sl-accent:#0a84ff;--af:#0974df;--at:#4da3ff;--c:#242426;--f:rgba(120,120,128,.22);--fh:rgba(120,120,128,.32);--sw:#39393d;--g:rgba(28,28,30,.78);--sh:0 4px 20px rgba(0,0,0,.35);--sc:0 2px 10px rgba(0,0,0,.22)}` +
+  `.sl-root *{box-sizing:border-box}.sl-root [hidden]{display:none!important}.sl-root svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.sl-seg svg,.sl-search svg,.sl-export svg{width:13px;height:13px}` +
+  `.sl-col{display:flex;flex-direction:column}.sl-row{display:flex;align-items:center}.sl-bb{border-bottom:1px solid var(--sl-border)}.sl-mono,.sl-ins>code{font-family:var(--sl-font-mono)}.sl-cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sl-muted{color:var(--sl-muted);font-size:11.5px}` +
+  `.sl-toolbar{gap:10px;min-height:52px;padding:0 16px;flex-wrap:wrap;background:var(--g);backdrop-filter:blur(20px) saturate(180%);border-bottom:1px solid var(--sl-border)}` +
+  `.sl-brand{gap:8px;font:600 15px/1 var(--sl-font-sans)}` +
+  `.sl-meta,.sl-tag{border-radius:999px;font-weight:600;flex-shrink:0}.sl-meta{padding:3px 9px;background:var(--f);color:var(--sl-muted);font-size:11.5px;font-weight:500}.sl-spacer{flex:1}` +
+  `.sl-btn,.sl-root select,.sl-root input[type=text]{height:30px;background:var(--f);color:var(--sl-text);border:0;border-radius:8px;font:inherit;font-size:12.5px;font-weight:500;transition:background .15s}` +
+  `.sl-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;cursor:pointer;white-space:nowrap}.sl-btn:hover{background:var(--fh)}` +
+  `.sl-btn:focus-visible,.sl-root select:focus-visible,.sl-root input:focus-visible,.sl-stage:focus-visible{outline:0;box-shadow:0 0 0 3px rgba(0,122,255,.3)}` +
+  `.sl-icon,.sl-toggle{background:0;color:var(--sl-muted)}.sl-icon{width:30px;padding:0}.sl-icon:hover,.sl-toggle[data-active=true]{background:var(--f);color:var(--sl-text)}` +
+  `.sl-primary{border-radius:999px;padding:0 14px;background:var(--af);color:#fff}` +
+  `.sl-seg{height:30px;padding:2px;border-radius:9px;background:var(--f);gap:2px}.sl-seg .sl-btn{height:26px;border-radius:7px;background:0}` +
+  `.sl-zoom{min-width:48px;padding:0 8px;background:var(--c)!important;font-size:12px}` +
+  `.sl-root select,.sl-root input[type=text]{padding:0 10px;font-weight:400}.sl-root select{cursor:pointer;appearance:none;padding-right:28px;background:var(--f) ${CHEV_BG} no-repeat right 10px center/10px 6px}` +
+  `.sl-search{position:relative}.sl-search svg{position:absolute;left:9px;color:var(--sl-muted);pointer-events:none}.sl-root .sl-search input{width:100%;padding-left:29px}` +
   `.sl-body,.sl-matrix{flex:1;min-height:0;display:flex;position:relative;overflow:hidden}` +
-  `.sl-sidebar{width:224px;flex-shrink:0;border-right:1px solid var(--sl-border);padding:16px 14px;overflow-y:auto;gap:18px}` +
-  `.sl-sidebar section{gap:9px}.sl-sidebar h3{margin:0;font-size:12px;font-weight:600;color:var(--sl-text)}.sl-sidebar .sl-col{gap:4px}.sl-sidebar label{font-size:11.5px;font-weight:500;color:var(--t2)}.sl-sidebar select,.sl-sidebar input[type=text]{width:100%}` +
-  `.sl-check{gap:9px;height:26px;padding:0 4px;border-radius:4px;cursor:pointer;font-size:12.5px!important;font-weight:400!important;color:var(--sl-text)!important}` +
-  `.sl-check input{appearance:none;width:14px;height:14px;margin:0;border:1.5px solid var(--bs);border-radius:3px;background:var(--r);cursor:pointer;flex-shrink:0}` +
-  `.sl-check input:checked{background:var(--sl-accent) ${CHK_BG} center/10px 10px no-repeat;border-color:var(--sl-accent)}` +
-  `.sl-export{margin-top:auto;padding-top:14px;border-top:1px solid var(--sl-border)}.sl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}` +
-  `.sl-center{flex:1;min-width:0;position:relative;overflow:hidden;background:var(--sl-bg)}` +
-  `.sl-minimap{height:24px;padding:5px 12px}.sl-minimap canvas{width:100%;height:14px;cursor:pointer;border:1px solid var(--sl-border);background:var(--sl-bg)}` +
-  `.sl-tracks,.sl-ruler{display:flex}.sl-ruler{height:${RULER_H}px}.sl-gutter{width:${GUTTER_W}px;flex-shrink:0;border-right:1px solid var(--sl-border)}` +
-  `.sl-tracks .sl-gutter>div{justify-content:flex-end;padding:0 12px 0 8px;font-size:11.5px;color:var(--sl-muted)}.sl-tracks .sl-gutter>div:last-child,.sl-kv:last-child,.sl-ins:last-child{border-bottom:0}.sl-ruler .sl-gutter{padding:0 12px;font-size:11.5px;font-weight:500;color:var(--sl-muted)}` +
-  `.sl-tracks>div:last-child,.sl-ruler>div:last-child,.sl-stage{flex:1;min-width:0;overflow:hidden}.sl-matrix .sl-gutter{overflow:hidden;position:relative}.sl-stage{position:relative;outline:none;cursor:crosshair}` +
+  `.sl-sidebar,.sl-inspector{flex-shrink:0;padding:10px 12px 12px;overflow-y:auto;gap:10px}.sl-sidebar{width:236px}.sl-inspector{width:280px;user-select:text}` +
+  `.sl-card{background:var(--c);border-radius:12px;padding:12px;box-shadow:var(--sc)}` +
+  `.sl-sidebar section{gap:10px}.sl-sidebar h3,.sl-stitle{margin:0;font-size:12px;font-weight:600;letter-spacing:-.01em}.sl-sidebar .sl-col{gap:4px}.sl-sidebar label{font-size:11.5px;font-weight:500;color:var(--sl-muted)}.sl-sidebar select,.sl-sidebar input[type=text]{width:100%}` +
+  `.sl-check{justify-content:space-between;gap:8px;height:28px;padding:0 2px;cursor:pointer;font-size:12.5px!important;font-weight:400!important;color:var(--sl-text)!important}` +
+  `.sl-check input{appearance:none;position:relative;width:32px;height:18px;margin:0;border-radius:999px;background:var(--sw);cursor:pointer;flex-shrink:0;transition:background .22s var(--e)}` +
+  `.sl-check input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);transition:transform .22s var(--e)}` +
+  `.sl-check input:checked{background:var(--af)}.sl-check input:checked::after{transform:translateX(14px)}` +
+  `.sl-export{margin-top:auto}.sl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}` +
+  `.sl-center{flex:1;min-width:0;position:relative;overflow:hidden;margin:10px 0 12px;border-radius:14px;background:var(--sl-bg);box-shadow:var(--sh);border:.5px solid var(--sl-border)}` +
+  `.sl-minimap{height:24px;padding:5px 12px}.sl-minimap canvas{width:100%;height:14px;cursor:pointer}` +
+  `.sl-tracks,.sl-ruler{display:flex}.sl-ruler{height:${RULER_H}px}.sl-gutter{width:${GUTTER_W}px;flex-shrink:0}` +
+  `.sl-tracks .sl-gutter>div{justify-content:flex-end;padding:0 14px 0 8px;font-size:11.5px;color:var(--sl-muted)}.sl-ruler .sl-gutter{padding:0 14px;font-size:11.5px;font-weight:600;color:var(--sl-muted)}` +
+  `.sl-tracks>div:last-child,.sl-ruler>div:last-child,.sl-stage{flex:1;min-width:0;overflow:hidden}.sl-tracks canvas{cursor:pointer}.sl-matrix .sl-gutter{overflow:hidden;position:relative}.sl-stage{position:relative;outline:0;cursor:crosshair}` +
   `.sl-stage canvas{position:absolute;inset:0;width:100%;height:100%}.sl-stage canvas:nth-child(2){pointer-events:none}` +
-  `.sl-empty{position:absolute;inset:0;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center;background:var(--sl-bg)}.sl-empty strong{font-size:14px;font-family:${SERIF};color:var(--sl-text)}` +
-  `.sl-status{height:26px;flex-shrink:0;justify-content:space-between;gap:12px;padding:0 12px;border-top:1px solid var(--sl-border)}.sl-status>span:first-child{color:var(--t2)}.sl-status>span:last-child{display:inline-flex;flex-shrink:0;gap:12px}` +
-  `.sl-status kbd{font:500 10.5px/1 var(--sl-font-sans);padding:2px 5px;border-radius:3px;background:var(--r);border:1px solid var(--bs);color:var(--t2);margin-right:5px}` +
-  `.sl-inspector{width:264px;flex-shrink:0;border-left:1px solid var(--sl-border);padding:16px 15px;overflow-y:auto;gap:0;user-select:text}` +
-  `.sl-isec{padding:12px 0;border-bottom:1px solid var(--sl-border);gap:10px}.sl-isec:first-child{padding-top:0}.sl-isec:last-child{border-bottom:0}` +
-  `.sl-head,.sl-ins{justify-content:space-between;gap:8px}.sl-inspector p{margin:8px 0 0}` +
-  `.sl-spec{gap:12px;align-items:flex-start}.sl-swatch{width:48px;height:48px;flex-shrink:0;justify-content:center;border-radius:3px;border:1px solid var(--sl-border);font:700 26px/1 ${SERIF}}.sl-spec>div:last-child{min-width:0;flex:1;gap:3px}.sl-spec strong{font:600 13.5px/1.3 ${SERIF};color:var(--sl-text)}` +
-  `.sl-mrow{gap:5px}.sl-mhead{justify-content:space-between;font-size:12px}.sl-mhead strong{font-weight:600}` +
-  `.sl-bar{height:3px;background:var(--sl-border);overflow:hidden}.sl-bar>i{display:block;height:100%;background:var(--sl-accent)}` +
-  `.sl-stack{height:7px;overflow:hidden;gap:1.5px}.sl-stack>i{display:block;height:100%;border-radius:1px}.sl-legend{gap:10px;flex-wrap:wrap}.sl-leg{gap:5px;font-size:11.5px;color:var(--t2)}.sl-dot{width:7px;height:7px;border-radius:2px;flex-shrink:0}` +
-  `.sl-kv{justify-content:space-between;gap:8px;padding:3px 0;font-size:12px}.sl-kv>span:last-child{font-weight:600}` +
-  `.sl-ins{padding:5px 0;border-bottom:1px solid var(--sl-border);font-size:11.5px}.sl-ins>span:first-child{color:var(--t2);min-width:0}.sl-ins>code{flex-shrink:0;font-size:11.5px;font-weight:600;color:var(--sl-accent);background:var(--as);padding:1px 6px;border-radius:3px}` +
-  `[data-presentation=compact] .sl-body{flex-direction:column}[data-presentation=compact] .sl-sidebar,[data-presentation=compact] .sl-status>span:last-child,[data-presentation=embedded] .sl-sidebar{display:none}` +
-  `[data-presentation=compact] .sl-inspector{width:100%;max-height:220px;border-left:0;border-top:1px solid var(--sl-border)}` +
-  `.sl-error-banner{background:#fef2f2;color:#991b1b;border-bottom:1px solid #fecaca;padding:6px 14px}[data-theme=dark] .sl-error-banner{background:#dc262624;color:#fca5a5;border-bottom-color:#dc262640}`;
+  `.sl-empty{position:absolute;inset:0;align-items:center;justify-content:center;gap:6px;padding:24px;text-align:center;background:var(--sl-bg)}.sl-empty strong{font-size:15px;color:var(--sl-text)}` +
+  `.sl-status{height:30px;flex-shrink:0;justify-content:space-between;gap:12px;padding:0 14px;border-top:1px solid var(--sl-border);background:var(--sl-bg)}.sl-status>span:last-child{flex-shrink:0}` +
+  `` +
+  `.sl-head,.sl-ins,.sl-ann,.sl-mhead{justify-content:space-between;gap:8px}.sl-inspector p{margin:4px 0 0}` +
+  `.sl-spec{gap:12px}.sl-swatch{background:var(--f);width:46px;height:46px;flex-shrink:0;justify-content:center;border-radius:12px;font:700 22px/1 var(--sl-font-sans);letter-spacing:-.02em}.sl-spec>div:last-child{min-width:0;flex:1;gap:2px}.sl-spec strong{font-size:13.5px}` +
+  `.sl-mrow{gap:5px}.sl-mhead,.sl-ann{font-size:12px}` +
+  `.sl-bar{height:4px;border-radius:999px;background:var(--f);overflow:hidden}.sl-bar>i{display:block;height:100%;border-radius:999px;background:var(--sl-accent)}` +
+  `.sl-legend{gap:10px;flex-wrap:wrap}.sl-leg{gap:5px;font-size:11.5px;color:var(--sl-muted)}.sl-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}` +
+  `.sl-ann{padding:5px 0}` +
+  `.sl-tag{padding:2px 8px;font-size:11px}` +
+  `.sl-ins{padding:4px 0;font-size:11.5px}.sl-ins>span:first-child{color:var(--sl-muted);min-width:0}.sl-ins>code{flex-shrink:0;font-size:11px;font-weight:600;color:var(--at)}` +
+  `@media(prefers-reduced-motion:reduce){.sl-root *{transition:none!important}}` +
+  `[data-presentation=compact] .sl-body{flex-direction:column}[data-presentation=compact] .sl-center{margin:8px}[data-presentation=compact] .sl-sidebar,[data-presentation=compact] .sl-status>span:last-child,[data-presentation=embedded] .sl-sidebar{display:none}[data-presentation=embedded] .sl-center{margin-left:10px}[data-presentation=compact] .sl-inspector{width:100%;max-height:240px;padding-top:0}` +
+  `.sl-error-banner{background:#fee2e2;color:#991b1b;padding:7px 16px;font-size:12px}`;
 
 const TOKEN_PAIRS = "bg,surface,text,muted,border,accent,fontMono:font-mono,fontSans:font-sans".split(",");
 
@@ -294,8 +289,9 @@ export function createViewer(
   errorBanner.hidden = true;
 
   // Toolbar
-  const toolbar = el("div", "sl-row sl-surf sl-bb sl-toolbar");
-  const brand = el("span", "sl-row sl-brand", dict.title);
+  const toolbar = el("div", "sl-row sl-toolbar");
+  const brand = el("span", "sl-row sl-brand");
+  brand.append(dict.title);
   const statsBadge = el("span", "sl-meta", dict.noAlignment);
   toolbar.append(brand, statsBadge);
 
@@ -326,6 +322,7 @@ export function createViewer(
   const zoomBy = (fx: number, fy: number): void => {
     vp.zoomAt(fx, fy, vp.viewportWidth / 2, vp.viewportHeight / 2);
     updateZoom();
+    syncCanvasSizes();
     scheduleRender();
   };
   zoomSeg.append(
@@ -342,21 +339,21 @@ export function createViewer(
 
   let sidebarCollapsed = !features.sidebar;
   let inspectorCollapsed = !features.inspector;
-  const toggleSidebarBtn = mkBtn("sl-btn", I_PANELL, dict.controls, null, () => {
+  const toggleSidebarBtn = mkBtn("sl-btn sl-toggle", I_PANELL, dict.controls, null, () => {
     sidebarCollapsed = !sidebarCollapsed;
     syncChrome();
   });
-  const toggleInspectorBtn = mkBtn("sl-btn", I_PANELR, dict.inspector, null, () => {
+  const toggleInspectorBtn = mkBtn("sl-btn sl-toggle", I_PANELR, dict.inspector, null, () => {
     inspectorCollapsed = !inspectorCollapsed;
     syncChrome();
   });
   if (features.sidebar) toolbar.append(toggleSidebarBtn);
   if (features.inspector) toolbar.append(toggleInspectorBtn);
 
-  // Body: Flush architectural 3-plane layout separated by crisp 1px hairlines
+  // Body: macOS grouped rails + elevated content stage
   const body = el("div", "sl-body");
-  const sidebar = el("aside", "sl-col sl-surf sl-sidebar");
-  const filterSec = el("section", "sl-col");
+  const sidebar = el("aside", "sl-col sl-sidebar");
+  const filterSec = el("section", "sl-col sl-card");
 
   const searchWrap = el("div", "sl-row sl-search");
   const searchInput = el("input");
@@ -389,7 +386,7 @@ export function createViewer(
   };
   const trackLabel = (id: string): string => trackLabels[id] ?? id;
 
-  const tracksSec = el("section", "sl-col");
+  const tracksSec = el("section", "sl-col sl-card");
   tracksSec.append(el("h3", "", dict.tracks));
   const builtInChecks = new Map<string, HTMLInputElement>();
   for (const tid of TRACK_IDS) {
@@ -399,13 +396,13 @@ export function createViewer(
     cb.checked = controller.builtInTracks.includes(tid);
     cb.addEventListener("change", () => disp({ type: "track.setBuiltIn", id: tid, visible: cb.checked }));
     builtInChecks.set(tid, cb);
-    row.append(cb, el("span", "sl-cut", trackLabel(tid)));
+    row.append(el("span", "sl-cut", trackLabel(tid)), cb);
     tracksSec.append(row);
   }
   sidebar.append(filterSec, tracksSec);
 
   if (features.export) {
-    const expSec = el("section", "sl-col sl-export");
+    const expSec = el("section", "sl-col sl-card sl-export");
     expSec.append(el("h3", "", isZh ? "导出图像 (300 DPI)" : "Export (300 DPI)"));
     const expRow = el("div", "sl-grid2");
     expRow.append(
@@ -420,21 +417,21 @@ export function createViewer(
     sidebar.append(expSec);
   }
 
-  // Center Workspace
+  // Center Workspace (elevated Apple content well)
   const center = el("div", "sl-col sl-center");
-  const minimapBar = el("div", "sl-row sl-surf sl-bb sl-minimap");
+  const minimapBar = el("div", "sl-row sl-minimap");
   const minimapCanvas = el("canvas");
   minimapBar.append(minimapCanvas);
-  if (!features.minimap) minimapBar.hidden = true;
+  minimapBar.hidden = true;
 
   const tracksRow = el("div", "sl-bb sl-tracks");
-  const tracksLabels = el("div", "sl-col sl-surf sl-gutter");
+  const tracksLabels = el("div", "sl-col sl-gutter");
   const tracksWrap = el("div");
   const tracksCanvas = el("canvas");
   tracksWrap.append(tracksCanvas);
   tracksRow.append(tracksLabels, tracksWrap);
 
-  const rulerRow = el("div", "sl-surf sl-bb sl-ruler");
+  const rulerRow = el("div", "sl-bb sl-ruler");
   const rulerWrap = el("div");
   const rulerCanvas = el("canvas");
   rulerWrap.append(rulerCanvas);
@@ -442,7 +439,7 @@ export function createViewer(
 
   const matrixRow = el("div", "sl-matrix");
   const seqNamesCanvas = el("canvas");
-  const seqNamesWrap = el("div", "sl-surf sl-gutter");
+  const seqNamesWrap = el("div", "sl-gutter");
   seqNamesWrap.append(seqNamesCanvas);
 
   const stage = el("div", "sl-stage");
@@ -457,22 +454,14 @@ export function createViewer(
   stage.append(matrixCanvas, overlayCanvas, emptyPrompt);
   matrixRow.append(seqNamesWrap, stage);
 
-  const statusBar = el("div", "sl-row sl-surf sl-muted sl-status");
+  const statusBar = el("div", "sl-row sl-muted sl-status");
   const statusCoord = el("span", "sl-cut", dict.noSelection);
   const statusHints = el("span");
-  for (const [k, l] of [
-    ["Arrows", "Move"],
-    ["⌘+Scroll", "Zoom"],
-    ["Esc", "Clear"],
-  ] as const) {
-    const w = el("span");
-    w.append(el("kbd", "", k), l);
-    statusHints.append(w);
-  }
+  statusHints.textContent = "Arrows Move · ⌘+Scroll Zoom · Esc Clear";
   statusBar.append(statusCoord, statusHints);
   center.append(minimapBar, tracksRow, rulerRow, matrixRow, statusBar);
 
-  const inspector = el("aside", "sl-col sl-surf sl-inspector");
+  const inspector = el("aside", "sl-col sl-inspector");
   inspector.setAttribute("aria-label", dict.inspector);
 
   body.append(sidebar, center, inspector);
@@ -571,6 +560,9 @@ export function createViewer(
       controller.setContainerSize(rootW, vw, vh, dpr);
     }
 
+    const needsOverview = Boolean(controller.model && (vp.totalWidth > vw + 2 || vp.totalHeight > vh + 2));
+    minimapBar.hidden = !features.minimap || !needsOverview;
+
     sizeCanvas(matrixCanvas, vw, vh, dpr, false);
     sizeCanvas(overlayCanvas, vw, vh, dpr, false);
     sizeCanvas(seqNamesCanvas, GUTTER_W, vh, dpr);
@@ -583,16 +575,18 @@ export function createViewer(
       sizeCanvas(tracksCanvas, vw, tracksH, dpr);
       tracksLabels.textContent = "";
       for (const b of bands) {
-        const lbl = el("div", "sl-row sl-bb sl-cut", b.track?.label ?? trackLabel(b.id));
+        const lbl = el("div", "sl-row sl-cut", b.track?.label ?? trackLabel(b.id));
         lbl.style.height = `${b.height}px`;
         tracksLabels.append(lbl);
       }
     }
 
-    const mmRect = minimapCanvas.getBoundingClientRect();
-    if (mmRect.width > 0 && mmRect.height > 0) {
-      minimapCanvas.width = Math.max(1, Math.floor(mmRect.width));
-      minimapCanvas.height = Math.max(1, Math.floor(mmRect.height));
+    if (!minimapBar.hidden) {
+      const mmRect = minimapCanvas.getBoundingClientRect();
+      if (mmRect.width > 0 && mmRect.height > 0) {
+        minimapCanvas.width = Math.max(1, Math.floor(mmRect.width));
+        minimapCanvas.height = Math.max(1, Math.floor(mmRect.height));
+      }
     }
   }
 
@@ -605,7 +599,7 @@ export function createViewer(
     }
     const fmt = (r: number, c: number): string => {
       const res = model.resolveColumnToResidue(r, c);
-      return `${model.rows[r].id} ${model.rows[r].name}, column ${c}, ${model.at(r, c)} (${res.status === "mapped" ? `residue ${res.value}` : "gap"})`;
+      return `${model.rows[r].id} ${model.rows[r].name}  ·  Col ${c}  ·  ${model.at(r, c)} (${res.status === "mapped" ? `Res ${res.value}` : "Gap"})`;
     };
     const hov = controller.hoveredCell;
     if (hov && hov.visibleRow < proj.visibleRows.length && hov.visibleCol < proj.visibleCols.length) {
@@ -613,7 +607,7 @@ export function createViewer(
     } else if (controller.selection?.kind === "cell") {
       statusCoord.textContent = fmt(controller.selection.origRow, controller.selection.column);
     } else {
-      statusCoord.textContent = `${model.source.format.toUpperCase()}, ${proj.visibleRows.length}/${model.rowCount} sequences, ${proj.visibleCols.length}/${model.width} columns`;
+      statusCoord.textContent = `${model.source.format.toUpperCase()}  ·  ${proj.visibleRows.length}/${model.rowCount} sequences  ·  ${proj.visibleCols.length}/${model.width} columns`;
     }
   }
 
@@ -652,27 +646,24 @@ export function createViewer(
 
         if (isSel) {
           nctx.fillStyle = c[7];
-          nctx.fillRect(0, top, GUTTER_W, vp.cellHeight);
-          nctx.fillStyle = c[6];
-          nctx.fillRect(0, top, 2.5, vp.cellHeight);
+          fillRR(nctx, 6, top + 1, GUTTER_W - 12, Math.max(4, vp.cellHeight - 2), 7);
         } else if (vr === hovRow) {
           nctx.fillStyle = c[10];
-          nctx.fillRect(0, top, GUTTER_W, vp.cellHeight);
+          fillRR(nctx, 6, top + 1, GUTTER_W - 12, Math.max(4, vp.cellHeight - 2), 7);
         }
 
-        const maxCh = isRef ? 19 : 23;
+        const maxCh = isRef ? 18 : 22;
         nctx.font = `${isRef || isSel ? 600 : 400} 11px ${MONO}`;
-        nctx.fillStyle = isSel ? c[6] : c[2];
+        nctx.fillStyle = isSel ? (isDark ? "#4da3ff" : "#0062ce") : c[2];
         const raw = model.rows[origRow].name;
-        nctx.fillText(raw.length > maxCh ? `${raw.slice(0, maxCh - 1)}…` : raw, 12, cy, GUTTER_W - (isRef ? 46 : 20));
+        nctx.fillText(raw.length > maxCh ? `${raw.slice(0, maxCh - 1)}…` : raw, 14, cy, GUTTER_W - (isRef ? 50 : 24));
 
         if (isRef) {
-          const rx = GUTTER_W - 34;
-          nctx.strokeStyle = c[6];
-          nctx.lineWidth = 1;
-          nctx.strokeRect(rx + 0.5, cy - 6.5, 25, 13);
-          nctx.fillStyle = c[6];
-          nctx.font = `600 9px ${SANS}`;
+          const rx = GUTTER_W - 36;
+          nctx.fillStyle = c[7];
+          fillRR(nctx, rx, cy - 7, 26, 14, 7);
+          nctx.fillStyle = isDark ? "#4da3ff" : "#0062ce";
+          nctx.font = `600 9.5px ${SANS}`;
           nctx.textAlign = "center";
           nctx.fillText("Ref", rx + 13, cy + 0.5);
           nctx.textAlign = "left";
@@ -697,23 +688,23 @@ export function createViewer(
         const nearSel = selCol > 0 && Math.abs(origCol - selCol) === 1 && vp.cellWidth < 28;
         const major = ((origCol === 1 || origCol % step === 0) && !nearSel) || active;
         if (isSel) {
-          const pw = Math.max(20, Math.min(vp.cellWidth + 2, 26));
-          rctx.fillStyle = c[6];
-          fillRR(rctx, cx - pw / 2, 4, pw, 16, 3);
-          rctx.fillStyle = isDark ? "#0b1120" : "#ffffff";
-          rctx.font = `700 10px ${MONO}`;
-          rctx.fillText(String(origCol), cx, 12.5);
+          const pw = Math.max(22, Math.min(vp.cellWidth + 4, 28));
+          rctx.fillStyle = isDark ? "#0a84ff" : "#0071ec";
+          fillRR(rctx, cx - pw / 2, 5, pw, 18, 9);
+          rctx.fillStyle = "#ffffff";
+          rctx.font = `600 10.5px ${MONO}`;
+          rctx.fillText(String(origCol), cx, 14.5);
           continue;
         }
         if (major) {
           rctx.fillStyle = active ? c[6] : c[3];
           rctx.font = `${active ? 600 : 400} 10px ${MONO}`;
-          rctx.fillText(String(origCol), cx, 11);
+          rctx.fillText(String(origCol), cx, 12);
         }
         if (major || vp.cellWidth >= 10) {
           rctx.strokeStyle = active ? c[6] : c[4];
           rctx.beginPath();
-          rctx.moveTo(cx, major ? 19 : 21);
+          rctx.moveTo(cx, major ? 21 : 23);
           rctx.lineTo(cx, RULER_H);
           rctx.stroke();
         }
@@ -724,47 +715,99 @@ export function createViewer(
   function renderInspector(): void {
     inspector.textContent = "";
     const isDark = resolveTheme() === "dark";
+    const model = controller.model;
+    const proj = controller.projection;
     const snap = controller.inspectSelection(20, 0);
 
     if (!snap) {
-      const sec = el("div", "sl-col sl-isec");
-      sec.append(el("strong", "", dict.inspector), el("p", "sl-muted", dict.noSelection));
+      const sec = el("div", "sl-col sl-card");
+      sec.append(el("strong", "sl-stitle", dict.inspector), el("p", "sl-muted", dict.noSelection));
       inspector.append(sec);
       return;
     }
 
-    const specSec = el("div", "sl-col sl-isec");
+    // 1. Specimen Hero Card
+    const specCard = el("div", "sl-col sl-card");
     const spec = el("div", "sl-row sl-spec");
     const swatch = el("div", "sl-row sl-swatch", snap.symbol ?? "–");
-    if (controller.model && snap.origRow !== null && snap.column !== null) {
+    if (model && snap.origRow !== null && snap.column !== null) {
       const cc = resolveCellColor(controller.palette, {
-        code: controller.model.codeAt(snap.origRow, snap.column),
-        referenceCode: controller.model.codeAt(controller.referenceRow, snap.column),
+        code: model.codeAt(snap.origRow, snap.column),
+        referenceCode: model.codeAt(controller.referenceRow, snap.column),
         columnStats: snap.columnStats ?? undefined,
       });
       if (cc.bg !== "transparent") {
         swatch.style.background = mixTileHex(cc.bg, isDark, false);
-        swatch.style.borderColor = mixTileHex(cc.bg, isDark, true);
-        swatch.style.color = isDark ? "#eef2f7" : "#0f172a";
       }
     }
     const sInfo = el("div", "sl-col");
     const nameEl = el("strong", "sl-cut", snap.rowName ?? (snap.column !== null ? `Column ${snap.column}` : "Site"));
     if (snap.rowName) nameEl.title = snap.rowName;
     const coordParts: string[] = [];
-    if (snap.column !== null) coordParts.push(`Column ${snap.column}`);
-    if (snap.residuePosition !== null) coordParts.push(`residue ${snap.residuePosition}`);
+    if (snap.column !== null) coordParts.push(`Col ${snap.column}`);
+    if (snap.residuePosition !== null) coordParts.push(`Res ${snap.residuePosition}`);
     else if (snap.residueReason) coordParts.push(snap.residueReason);
+    if (snap.rowId) coordParts.push(snap.rowId);
     sInfo.append(nameEl);
-    if (coordParts.length > 0) sInfo.append(el("span", "sl-muted", coordParts.join(", ")));
-    if (snap.rowId) sInfo.append(el("span", "sl-muted", `Row ${snap.rowId}`));
+    if (coordParts.length > 0) sInfo.append(el("span", "sl-muted", coordParts.join(" · ")));
     spec.append(swatch, sInfo);
-    specSec.append(spec);
-    inspector.append(specSec);
+    specCard.append(spec);
+    inspector.append(specCard);
 
+    // 2. Site Annotations Card (pLDDT, Secondary structure, DMS variants with concrete data)
+    const mkTag = (text: string, col: string, cls = "sl-tag") => {
+      const tag = el("span", cls, text);
+      tag.style.background = mixTileHex(col, isDark, false);
+      tag.style.color = isDark ? "#f5f5f7" : col;
+      return tag;
+    };
+    const activeTracks = [...(model?.embeddedTracks ?? []), ...controller.externalTracks].filter((t) => t.visible !== false);
+    if (model && proj && snap.column !== null && activeTracks.length > 0) {
+      const annCard = el("div", "sl-col sl-card");
+      annCard.style.gap = "6px";
+      annCard.append(el("h3", "sl-stitle", isZh ? "位点注释与变异" : "Annotations"));
+      let added = 0;
+
+      for (const t of activeTracks) {
+        const pt = projectTrack(model, proj, t);
+        if (pt.kind === "scalar") {
+          const hit = pt.scalarMatchPoints.find((p) => p.origCol === snap.column);
+          if (hit) {
+            const row = el("div", "sl-row sl-ann");
+            const right = el("strong", "", hit.value.toFixed(1));
+            row.append(el("span", "sl-muted", t.label), right);
+            annCard.append(row);
+            added++;
+          }
+        } else if (pt.kind === "marker") {
+          const here = pt.markerPoints.filter((m) => m.kind === "match" && m.origCol === snap.column);
+          const unit = t.provenance?.units ? ` ${t.provenance.units}` : "";
+          
+          const head = el("div", "sl-row sl-head");
+          head.append(el("span", "sl-muted", t.label), el("span", "sl-muted", `${here.length}/${pt.markerPoints.length}`));
+          annCard.append(head);
+          if (here.length > 0) {
+            for (const m of here) {
+              const row = el("div", "sl-row sl-ann");
+              const col = m.item.color ?? "#d70015";
+              const left = el("strong", "sl-cut", m.item.label ?? `${m.item.residue ?? ""}${m.item.position}${m.item.alt ?? ""}`);
+              const mv = m.item.value;
+              const valStr = typeof mv === "number" ? `${mv > 0 ? "+" : ""}${mv.toFixed(1)}${unit}` : mv !== undefined ? `${mv}${unit}` : "hit";
+              row.append(left, mkTag(valStr, col, "sl-tag sl-mono"));
+              annCard.append(row);
+            }
+          }
+          added++;
+        }
+      }
+      if (added > 0) inspector.append(annCard);
+    }
+
+    // 3. Site Statistics & Composition Card
     if (snap.columnStats) {
       const cs = snap.columnStats;
-      const metricsSec = el("div", "sl-col sl-isec");
+      const statsCard = el("div", "sl-col sl-card");
+      statsCard.style.gap = "10px";
       for (const [label, ratio] of [
         [dict.conservation, cs.conservation],
         [dict.coverage, cs.nonGapCoverage],
@@ -778,63 +821,45 @@ export function createViewer(
         fill.style.width = `${pct.toFixed(1)}%`;
         bar.append(fill);
         mrow.append(mhead, bar);
-        metricsSec.append(mrow);
+        statsCard.append(mrow);
       }
-      inspector.append(metricsSec);
 
       const sorted = Object.entries(cs.counts)
         .filter(([, n]) => n > 0)
         .sort((a, b) => b[1] - a[1]);
       if (sorted.length > 0 && cs.valid > 0) {
-        const comp = el("div", "sl-col sl-isec");
         const cHead = el("div", "sl-row sl-head");
         cHead.append(
-          el("span", "", isZh ? "位点组成" : "Composition"),
+          el("span", "sl-stitle", isZh ? "位点组成" : "Composition"),
           el("span", "sl-muted", isZh ? `${cs.valid} 残基` : `${cs.valid} residues`),
         );
-        const stack = el("div", "sl-row sl-stack");
         const legend = el("div", "sl-row sl-legend");
-        const seenHue = new Map<string, number>();
         for (const [aa, count] of sorted.slice(0, 6)) {
           const pct = (count / cs.valid) * 100;
           const hue = logoLetterColor(aa, controller.palette);
-          const dup = seenHue.get(hue) ?? 0;
-          seenHue.set(hue, dup + 1);
-          const op = dup > 0 ? String(Math.max(0.45, 1 - dup * 0.28)) : "";
-          const seg = el("i");
-          seg.style.flex = `${count} 0 0`;
-          seg.style.background = hue;
-          if (op) seg.style.opacity = op;
-          stack.append(seg);
           const leg = el("span", "sl-row sl-leg");
           const dot = el("i", "sl-dot");
           dot.style.background = hue;
-          if (op) dot.style.opacity = op;
           leg.append(dot, `${aa} ${pct >= 10 ? Math.round(pct) : pct.toFixed(1)}%`);
           legend.append(leg);
         }
-        comp.append(cHead, stack, legend);
-        inspector.append(comp);
+        statsCard.append(cHead, legend);
       }
 
-      const kvSec = el("div", "sl-col sl-isec");
-      for (const [k, v] of [
-        [dict.consensus, cs.consensus ?? "–"],
-        [dict.entropy, cs.entropy !== null ? `${cs.entropy.toFixed(2)} bits` : "–"],
-      ] as const) {
-        const row = el("div", "sl-row sl-kv");
-        row.append(el("span", "sl-muted", k), el("span", "", v));
-        kvSec.append(row);
-      }
-      inspector.append(kvSec);
+      statsCard.append(
+        el("span", "sl-muted", `${dict.consensus} ${cs.consensus ?? "–"} · ${dict.entropy} ${cs.entropy !== null ? `${cs.entropy.toFixed(2)} bits` : "–"}`),
+      );
+      inspector.append(statsCard);
     }
 
+    // 4. A3M Insertions Card
     if (snap.insertionStats?.available && snap.insertionStats.affected > 0) {
-      const sec = el("div", "sl-col sl-isec");
+      const sec = el("div", "sl-col sl-card");
+      sec.style.gap = "6px";
       const iHead = el("div", "sl-row sl-head");
       iHead.append(
-        el("span", "", dict.insertions),
-        el("span", "sl-muted", `${snap.insertionStats.affected} of ${snap.insertionStats.total} (max ${snap.insertionStats.maxLength})`),
+        el("h3", "sl-stitle", dict.insertions),
+        el("span", "sl-muted", `${snap.insertionStats.affected}/${snap.insertionStats.total} (max ${snap.insertionStats.maxLength})`),
       );
       const list = el("div", "sl-col");
       for (const e of snap.insertionEntries) {
@@ -904,7 +929,7 @@ export function createViewer(
         }
       }
 
-      if (features.minimap && controller.minimap) {
+      if (!minimapBar.hidden && controller.minimap) {
         const mmCtx = minimapCanvas.getContext("2d");
         if (mmCtx) minimapRenderer.render(mmCtx, controller.minimap, vp, minimapCanvas.width, minimapCanvas.height, c[6]);
       }
@@ -940,6 +965,14 @@ export function createViewer(
     return vp.pointToCell(e.clientX - rect.left, e.clientY - rect.top, controller.model, controller.projection);
   };
 
+  tracksCanvas.addEventListener("click", (e) => {
+    if (!controller.model || !controller.projection) return;
+    const hit = vp.pointToCell(e.clientX - tracksCanvas.getBoundingClientRect().left, 0, controller.model, controller.projection);
+    if (!hit) return;
+    const r = controller.selection?.kind === "cell" ? controller.selection.origRow : controller.referenceRow;
+    controller.selectFromUser({ kind: "cell", origRow: r, column: hit.origCol });
+  });
+
   stage.addEventListener(
     "wheel",
     (e) => {
@@ -950,6 +983,7 @@ export function createViewer(
         const f = e.deltaY < 0 ? 1.15 : 0.87;
         vp.zoomAt(f, f, e.clientX - rect.left, e.clientY - rect.top);
         updateZoom();
+        syncCanvasSizes();
       } else {
         vp.setScroll(vp.scrollX + e.deltaX, vp.scrollY + e.deltaY);
       }

@@ -60,16 +60,16 @@ export interface Canvas2DContextLike {
 
 const DEFAULT_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
-/** Blends a semantic hex hue into a calm Brightfield (#fff) or Darkfield (#0f141e) specimen cell tone. */
+/** Blends a semantic hex hue into a clean Apple Light (#fff) or Dark (#1c1c1e) residue tile tone. */
 export function mixTileHex(hex: string, isDark: boolean, isBorder: boolean): string {
   if (!hex.startsWith("#") || hex.length !== 7) return hex;
   const r = parseInt(hex.slice(1, 3), 16);
   const g = parseInt(hex.slice(3, 5), 16);
   const b = parseInt(hex.slice(5, 7), 16);
-  const br = isDark ? 15 : 255;
-  const bg = isDark ? 20 : 255;
+  const br = isDark ? 28 : 255;
+  const bg = isDark ? 28 : 255;
   const bb = isDark ? 30 : 255;
-  const a = isDark ? (isBorder ? 0.54 : 0.27) : isBorder ? 0.44 : 0.2;
+  const a = isDark ? (isBorder ? 0.42 : 0.3) : isBorder ? 0.34 : 0.2;
   return `rgb(${Math.round(br + (r - br) * a)},${Math.round(bg + (g - bg) * a)},${Math.round(bb + (b - bb) * a)})`;
 }
 
@@ -226,12 +226,12 @@ export class MatrixCanvasRenderer {
 
     let drawCalls = 1; // background clear/fill
 
-    // Pass 1: Color-batched rounded ceramic/glass tiles (zoomed) or seamless rects (dense)
+    // Pass 1: Color-batched borderless Apple rounded tiles (zoomed) or seamless rects (dense)
     const canRound = tileMode && typeof (ctx as unknown as { roundRect?: unknown }).roundRect === "function";
     const pad = tileMode ? 1.5 : 0;
     const rectW = tileMode ? Math.max(2, cellW - pad * 2) : cellW + 0.35;
     const rectH = tileMode ? Math.max(2, cellH - pad * 2) : cellH + 0.35;
-    const rad = Math.min(3, rectW / 4, rectH / 4);
+    const rad = Math.min(5.5, rectW * 0.28, rectH * 0.28);
     for (const [bg, coords] of this.#batches) {
       if (coords.length === 0) continue;
       const fill = tintPalette ? mixTileHex(bg, isDark, false) : bg;
@@ -241,12 +241,7 @@ export class MatrixCanvasRenderer {
         rctx.beginPath();
         for (let k = 0; k < coords.length; k += 2) rctx.roundRect(coords[k] + pad, coords[k + 1] + pad, rectW, rectH, rad);
         rctx.fill();
-        if (tintPalette) {
-          rctx.strokeStyle = mixTileHex(bg, isDark, true);
-          rctx.lineWidth = 1;
-          rctx.stroke();
-        }
-        drawCalls += 2;
+        drawCalls++;
       } else {
         for (let k = 0; k < coords.length; k += 2) {
           ctx.fillRect(coords[k] + pad, coords[k + 1] + pad, rectW, rectH);

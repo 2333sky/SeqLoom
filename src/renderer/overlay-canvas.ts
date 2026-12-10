@@ -104,22 +104,27 @@ export class OverlayCanvasRenderer {
         if (vc !== undefined && vc >= 0 && vr >= 0) {
           const sx = viewport.colToViewportX(vc);
           const sy = viewport.rowToViewportY(vr);
-          ctx.fillStyle = theme.hoverFill ?? "#1d4ed810";
+          ctx.fillStyle = theme.hoverFill ?? "#007aff0e";
           ctx.fillRect(sx, 0, cellW, contentH);
           ctx.fillRect(0, sy, contentW, cellH);
           if (canRound) {
             const rctx = ctx as unknown as CanvasRenderingContext2D;
+            rctx.strokeStyle = selFill;
+            rctx.lineWidth = 4;
+            rctx.beginPath();
+            rctx.roundRect(sx + 0.5, sy + 0.5, cellW - 1, cellH - 1, 6.5);
+            rctx.stroke();
             rctx.strokeStyle = selStroke;
             rctx.lineWidth = 2;
             rctx.beginPath();
-            rctx.roundRect(sx + 1, sy + 1, cellW - 2, cellH - 2, 3);
+            rctx.roundRect(sx + 1, sy + 1, cellW - 2, cellH - 2, 6);
             rctx.stroke();
           } else {
             ctx.strokeStyle = selStroke;
             ctx.lineWidth = 2;
             ctx.strokeRect(sx + 0.75, sy + 0.75, Math.max(1, cellW - 1.5), Math.max(1, cellH - 1.5));
           }
-          drawCalls += 4;
+          drawCalls += 5;
         }
       } else if (sel.kind === "insertion-boundary") {
         const b = sel.afterMatchColumn;
