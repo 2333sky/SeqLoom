@@ -13,7 +13,7 @@ One-time repository setup: open [Settings → Pages](https://github.com/2333sky/
 ```sh
 npm ci
 npm run build:studio
-python -m pip install playwright==1.51.1
+python -m pip install playwright==1.65.3
 python -m playwright install chromium
 python scripts/capture-studio.py --update-readme
 ```
