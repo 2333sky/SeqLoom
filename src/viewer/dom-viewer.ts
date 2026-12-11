@@ -6,6 +6,7 @@ import { DEFAULT_EXPORT_LIMITS, type FigureSpec } from "../export/figure-spec.ts
 import { injectPngPhysChunk } from "../export/png.ts";
 import type { SvgExportResult } from "../export/svg.ts";
 import { MatrixCanvasRenderer, mixTileHex } from "../renderer/matrix-canvas.ts";
+import { MonochromeGlyphAtlas } from "../renderer/glyph-atlas.ts";
 import { MinimapCanvasRenderer, minimapPointToScroll } from "../renderer/minimap-canvas.ts";
 import { OverlayCanvasRenderer } from "../renderer/overlay-canvas.ts";
 import { TracksCanvasRenderer, type TrackBandRenderSpec } from "../renderer/tracks-canvas.ts";
@@ -207,6 +208,32 @@ function sizeCanvas(c: HTMLCanvasElement, w: number, h: number, dpr: number, set
   }
 }
 
+/** Some virtual GPU drivers cannot read or encode an accelerated 2D canvas.
+ * Switch only when a normal 1-pixel canvas fails and the readback hint works.
+ * If neither is readable (for example, privacy restrictions), retain defaults.
+ */
+function chooseCanvasContextOptions(): CanvasRenderingContext2DSettings | undefined {
+  const readable = (options?: CanvasRenderingContext2DSettings): boolean => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    try {
+      const context = canvas.getContext("2d", options);
+      if (!context) return false;
+      context.fillStyle = "#ff0000";
+      context.fillRect(0, 0, 1, 1);
+      const pixel = context.getImageData(0, 0, 1, 1).data;
+      return pixel[0] === 255 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 255;
+    } catch {
+      return false;
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  };
+  if (readable()) return undefined;
+  const readback = { willReadFrequently: true };
+  return readable(readback) ? readback : undefined;
+}
+
 function fillSelect(sel: HTMLSelectElement, entries: readonly (readonly [string, string])[]): void {
   sel.textContent = "";
   for (const [v, l] of entries) {
@@ -280,10 +307,12 @@ export function createViewer(
 
   const vp = controller.viewport;
   const disp = (a: ViewerAction) => controller.dispatch(a);
-  const matrixRenderer = new MatrixCanvasRenderer();
+  const canvasOptions = chooseCanvasContextOptions();
+  const context2d = (canvas: HTMLCanvasElement) => canvas.getContext("2d", canvasOptions);
+  const matrixRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, canvasOptions));
   const overlayRenderer = new OverlayCanvasRenderer();
   const tracksRenderer = new TracksCanvasRenderer();
-  const minimapRenderer = new MinimapCanvasRenderer();
+  const minimapRenderer = new MinimapCanvasRenderer(canvasOptions);
 
   const styleEl = el("style", "", VIEWER_STYLES);
   const root = el("div", "sl-root");
@@ -693,7 +722,7 @@ export function createViewer(
     const hovCol = controller.hoveredCell !== null ? (proj.visibleCols[controller.hoveredCell.visibleCol] ?? -1) : -1;
     const range = vp.getVisibleRange();
 
-    const nctx = seqNamesCanvas.getContext("2d");
+    const nctx = context2d(seqNamesCanvas);
     if (nctx) {
       nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       nctx.clearRect(0, 0, GUTTER_W, vp.viewportHeight);
@@ -732,7 +761,7 @@ export function createViewer(
       }
     }
 
-    const rctx = rulerCanvas.getContext("2d");
+    const rctx = context2d(rulerCanvas);
     if (rctx) {
       rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       rctx.clearRect(0, 0, vp.viewportWidth, RULER_H);
@@ -956,7 +985,7 @@ export function createViewer(
 
     const needChrome = dirtyMatrix || dirtyOverlay;
     if (dirtyMatrix) {
-      const mctx = matrixCanvas.getContext("2d");
+      const mctx = context2d(matrixCanvas);
       if (mctx) {
         matrixRenderer.render(mctx, {
           model,
@@ -972,7 +1001,7 @@ export function createViewer(
 
       const bands = getActiveTrackBands();
       if (bands.length > 0) {
-        const tctx = tracksCanvas.getContext("2d");
+        const tctx = context2d(tracksCanvas);
         if (tctx) {
           tracksRenderer.render(tctx, {
             model,
@@ -991,14 +1020,14 @@ export function createViewer(
       }
 
       if (!minimapBar.hidden && controller.minimap) {
-        const mmCtx = minimapCanvas.getContext("2d");
+        const mmCtx = context2d(minimapCanvas);
         if (mmCtx) minimapRenderer.render(mmCtx, controller.minimap, vp, minimapCanvas.width, minimapCanvas.height, c[6]);
       }
       dirtyMatrix = false;
     }
 
     if (dirtyOverlay) {
-      const octx = overlayCanvas.getContext("2d");
+      const octx = context2d(overlayCanvas);
       if (octx) {
         overlayRenderer.render(
           octx,
@@ -1171,7 +1200,9 @@ export function createViewer(
       const c = el("canvas");
       c.width = outW;
       c.height = outH;
-      c.getContext("2d")!.drawImage(img, 0, 0, outW, outH);
+      const pngContext = c.getContext("2d", { willReadFrequently: true });
+      if (!pngContext) throw new Error("PNG canvas context unavailable");
+      pngContext.drawImage(img, 0, 0, outW, outH);
       const rawBlob = await new Promise<Blob>((resolve, reject) => {
         c.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob failed"))), "image/png");
       });

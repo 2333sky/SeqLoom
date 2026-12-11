@@ -90,7 +90,6 @@ function renderVirtualSvgFrame(svgEl, model, proj, vp) {
 async function runRealViewerRafBench(text, rows) {
   const canvasProbes = [];
   const probeCanvasEncoding = async (stage, variant = "detached") => {
-    if (rows !== 5000) return;
     if (variant.startsWith("offscreen") && typeof OffscreenCanvas === "undefined") {
       canvasProbes.push({ stage, variant, available: false });
       return;
@@ -119,14 +118,14 @@ async function runRealViewerRafBench(text, rows) {
     canvas.width = canvas.height = 0;
     if (attached) canvas.remove();
   };
-  if (rows === 5000) {
-    for (const variant of ["detached", "read-often", "attached", "offscreen", "offscreen-read-often"]) {
-      await probeCanvasEncoding("before-viewer", variant);
-    }
-    const isRed = (probe) => Array.isArray(probe.pixel) && probe.pixel.join(",") === "255,0,0,255";
-    if (!canvasProbes.some((probe) => ["detached", "attached"].includes(probe.variant) && isRed(probe))) {
-      throw new Error("Default canvas pixel readback unavailable before viewer initialization; probes=" + JSON.stringify(canvasProbes));
-    }
+  for (const variant of ["detached", "read-often", "attached", "offscreen", "offscreen-read-often"]) {
+    await probeCanvasEncoding("before-viewer", variant);
+  }
+  const isRed = (probe) => Array.isArray(probe?.pixel) && probe.pixel.join(",") === "255,0,0,255";
+  const defaultCanvasWorks = isRed(canvasProbes.find((probe) => probe.variant === "detached"));
+  const readbackCanvasWorks = isRed(canvasProbes.find((probe) => probe.variant === "read-often"));
+  if (!defaultCanvasWorks && !readbackCanvasWorks) {
+    throw new Error("Canvas pixel readback unavailable before viewer initialization; probes=" + JSON.stringify(canvasProbes));
   }
   const host = document.createElement("div");
   host.style.width = "1160px";
@@ -143,8 +142,10 @@ async function runRealViewerRafBench(text, rows) {
   // pixels from the mounted Viewer before accepting performance measurements.
   const matrix = viewer.root.querySelector(".sl-stage canvas");
   let colors;
+  let canvasReadbackHint;
   try {
     const ctx = matrix.getContext("2d");
+    canvasReadbackHint = ctx.getContextAttributes?.().willReadFrequently === true || (!defaultCanvasWorks && readbackCanvasWorks);
     const data = ctx.getImageData(0, 0, Math.min(100, matrix.width), Math.min(100, matrix.height)).data;
     colors = new Set();
     for (let i = 0; i < data.length && colors.size < 2; i += 4) colors.add(data[i] + "," + data[i+1] + "," + data[i+2] + "," + data[i+3]);
@@ -217,6 +218,7 @@ async function runRealViewerRafBench(text, rows) {
   const res = {
     workerActive,
     renderedCanvasVerified: true,
+    canvasReadbackHint,
     firstPresentedFrameMs: Number(firstPresentedFrameMs.toFixed(1)),
     secondLoadMs: Number(secondLoadMs.toFixed(1)), independentModels,
     durationMs: Number(elapsed.toFixed(1)), frameIntervals: rafDeltas.length,
@@ -292,7 +294,7 @@ async function runRealViewerRafBench(text, rows) {
           const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = url;
         });
         const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height;
-        const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+        const context = canvas.getContext("2d", {willReadFrequently:true}); context.drawImage(image, 0, 0);
         if (context.getImageData(0, 0, 1, 1).data[3] !== 0) throw new Error("Browser PNG transparency was lost");
       } finally { URL.revokeObjectURL(url); }
       png.push({ dpi, width, pixelsPerMeter, transparent: true });
@@ -325,25 +327,26 @@ async function runDataset(rows, width) {
   const vw = 1000;
   const vh = 600;
   const dpr = 2;
+  const contextOptions = realViewerE2E.canvasReadbackHint ? {willReadFrequently:true} : undefined;
 
   const canvas = document.createElement("canvas");
   canvas.width = vw * dpr;
   canvas.height = vh * dpr;
   document.body.appendChild(canvas);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", contextOptions);
 
   const overlayCanvas = document.createElement("canvas");
   overlayCanvas.width = vw * dpr;
   overlayCanvas.height = vh * dpr;
   document.body.appendChild(overlayCanvas);
-  const octx = overlayCanvas.getContext("2d");
+  const octx = overlayCanvas.getContext("2d", contextOptions);
 
   const svgEl = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svgEl.setAttribute("width", String(vw));
   svgEl.setAttribute("height", String(vh));
   document.body.appendChild(svgEl);
 
-  const renderer = new MatrixCanvasRenderer();
+  const renderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, contextOptions));
   const overlay = new OverlayCanvasRenderer();
 
   const vp1 = new ViewportGeometry({ viewportWidth: vw, viewportHeight: vh, cellWidth: 14, cellHeight: 18, dpr });
@@ -359,9 +362,9 @@ async function runDataset(rows, width) {
     const source = document.createElement("canvas");
     source.width = w; source.height = h;
     return source;
-  });
+  }, contextOptions);
   const htmlRenderer = new MatrixCanvasRenderer(htmlAtlas);
-  const backgroundOnlyRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(() => null));
+  const backgroundOnlyRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(() => null, contextOptions));
   const drawHtmlAtlas = measureSyncDraw((i) => {
     vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
     htmlRenderer.render(ctx, { model, projection: proj, viewport: vp1, palette: "clustal", referenceRow: 0, summary });

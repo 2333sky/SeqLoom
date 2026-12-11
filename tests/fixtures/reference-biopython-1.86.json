@@ -1069,6 +1069,130 @@
           }
         }
       ]
+    },
+    {
+      "path": "tests/fixtures/biopython/pfam2.seed.txt",
+      "format": "stockholm",
+      "sourceSha256": "14b0b8477a81f291a23cc77d1b547c895712e09d106c40e4651ce2c953007e8a",
+      "rowCount": 3,
+      "width": 59,
+      "rows": [
+        {
+          "id": "DN7_METS5/4-61",
+          "alignedSha256": "062fec0729e2a26e91294ba0d28e5504f3ef1a51d4f5b3691cb157c2e643d4d9",
+          "sequenceSha256": "f5af5e987cb94c07c7e3af2b8525222c5bac0047443bdcf9f919a0be9f2d8c8a",
+          "residueLength": 58,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "K",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "D",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "P",
+              "residue": 49
+            },
+            {
+              "column": 59,
+              "symbol": "K",
+              "residue": 58
+            }
+          ]
+        },
+        {
+          "id": "DN7A_SACS2/3-61",
+          "alignedSha256": "9f79a124ab4b7932d53643cbfd2b961a8424ed2ff33856c7f54e8c6eb6287daa",
+          "sequenceSha256": "9f79a124ab4b7932d53643cbfd2b961a8424ed2ff33856c7f54e8c6eb6287daa",
+          "residueLength": 59,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "T",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "E",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "P",
+              "residue": 50
+            },
+            {
+              "column": 59,
+              "symbol": "K",
+              "residue": 59
+            }
+          ],
+          "secondaryStructure": "EEEEESSSSEEEEETTTEEEEEESSSSEEEEEE-SSSSEEEEEEETTTS-CHHHHHHTT"
+        },
+        {
+          "id": "DN7E_SULAC/3-60",
+          "alignedSha256": "78e8a1482ce495944c27b6985811bc7a266c1a180d9055d17d10222b0119fff5",
+          "sequenceSha256": "9bfae50171069ddc37e4c8a54eef9c5e29b1b3f6fea9ccd664bf70c461e70134",
+          "residueLength": 58,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "K",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "E",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "P",
+              "residue": 49
+            },
+            {
+              "column": 59,
+              "symbol": "R",
+              "residue": 58
+            }
+          ]
+        }
+      ],
+      "columns": [
+        {
+          "column": 1,
+          "symbols": {
+            "K": 2,
+            "T": 1
+          }
+        },
+        {
+          "column": 10,
+          "symbols": {
+            "D": 1,
+            "E": 2
+          }
+        },
+        {
+          "column": 50,
+          "symbols": {
+            "P": 3
+          }
+        },
+        {
+          "column": 59,
+          "symbols": {
+            "K": 2,
+            "R": 1
+          }
+        }
+      ],
+      "secondaryStructureConsensus": "EEEEESSSSEEEEETTTEEEEEESSSSEEEEEE-SSSSEEEEEEETTTS-CHHHHHHTT"
     }
   ]
 }

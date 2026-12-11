@@ -51,6 +51,11 @@ export function minimapPointToScroll(
 export class MinimapCanvasRenderer {
   #bitmapCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
   #lastBitmap: MinimapBitmap | null = null;
+  readonly #contextOptions: CanvasRenderingContext2DSettings | undefined;
+
+  constructor(contextOptions?: CanvasRenderingContext2DSettings) {
+    this.#contextOptions = contextOptions;
+  }
 
   render(
     ctx: CanvasRenderingContext2D,
@@ -70,7 +75,7 @@ export class MinimapCanvasRenderer {
         el.height = bitmap.height;
         this.#bitmapCanvas = el;
       }
-      const bctx = this.#bitmapCanvas?.getContext("2d") as
+      const bctx = this.#bitmapCanvas?.getContext("2d", this.#contextOptions) as
         | CanvasRenderingContext2D
         | OffscreenCanvasRenderingContext2D
         | null;

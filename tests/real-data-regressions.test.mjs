@@ -21,6 +21,19 @@ const root = resolve(import.meta.dirname, "..");
 const reference = JSON.parse(readFileSync(resolve(root, "tests/fixtures/reference-biopython-1.86.json"), "utf8"));
 const sha = (data) => createHash("sha256").update(data).digest("hex");
 const load = (path) => readFileSync(resolve(root, path));
+const canonicalSecondaryStructure = (ss) => ss.toUpperCase().replace(/[._~C -]/g, ".");
+function expandSecondaryStructure(track, width) {
+  assert.ok(track, "expected an embedded secondary-structure track");
+  const symbols = new Array(width).fill(".");
+  for (const span of track.data.spans) {
+    assert.ok(span.start >= 1 && span.end <= width && span.start <= span.end);
+    for (let column = span.start; column <= span.end; column++) {
+      assert.equal(symbols[column - 1], ".", "secondary-structure spans must not overlap");
+      symbols[column - 1] = span.category;
+    }
+  }
+  return symbols.join("");
+}
 
 for (const fixture of reference.fixtures) {
   test(`Real protein alignment matches independent Biopython reference: ${fixture.path}`, () => {
@@ -36,6 +49,11 @@ for (const fixture of reference.fixtures) {
       const aligned = Array.from({ length: model.width }, (_, c) => model.at(i, c + 1)).join("");
       assert.equal(sha(aligned), row.alignedSha256);
       assert.equal(model.getRowSequenceIdentity(i).sha256, row.sequenceSha256);
+      if (row.secondaryStructure) {
+        const track = model.embeddedTracks.find((item) => item.id === `stockholm:GR:SS:r${i}`);
+        assert.equal(track?.binding.rowId, `r${i}`);
+        assert.equal(expandSecondaryStructure(track, model.width), canonicalSecondaryStructure(row.secondaryStructure));
+      }
       for (const coord of row.coordinates) {
         assert.equal(model.at(i, coord.column), coord.symbol);
         const actual = model.resolveColumnToResidue(i, coord.column);
@@ -54,6 +72,10 @@ for (const fixture of reference.fixtures) {
       assert.equal(actual.valid, model.rowCount - gaps);
       assert.equal(actual.total, model.rowCount);
     }
+    if (fixture.secondaryStructureConsensus) {
+      const track = model.embeddedTracks.find((item) => item.id === "stockholm:SS_cons");
+      assert.equal(expandSecondaryStructure(track, model.width), canonicalSecondaryStructure(fixture.secondaryStructureConsensus));
+    }
   });
 }
 
@@ -66,6 +88,29 @@ test("Globin column 10 has hand-checked counts, entropy and information", () => 
   assert.equal(stats.entropy, 1.5);
   assert.ok(Math.abs(stats.information - (Math.log2(20) - 1.5)) < 1e-12);
   assert.equal(stats.consensus, "V");
+});
+
+test("Upstream Pfam secondary structure survives non-contiguous filtering and SVG export", () => {
+  const model = parseAlignment(load("tests/fixtures/biopython/pfam2.seed.txt"), { format: "stockholm" });
+  const ranges = [[1, 5], [11, 17], [52, 57]];
+  const projection = buildProjection(model, { columnRanges: ranges });
+  const expected = [[1, 5, "E"], [11, 14, "E"], [15, 17, "T"], [52, 57, "H"]];
+  for (const id of ["stockholm:SS_cons", "stockholm:GR:SS:r1"]) {
+    const track = model.embeddedTracks.find((item) => item.id === id);
+    assert.ok(track, id);
+    assert.deepEqual(projectTrack(model, projection, track).intervalSegments.map((segment) =>
+      [segment.origStartCol, segment.origEndCol, segment.category]), expected);
+  }
+  const figure = renderFigureSvg(model, {
+    schemaVersion: 1, rows: { mode: "ids", ids: ["r1"] },
+    columns: { mode: "ranges", ranges },
+    tracks: ["stockholm:SS_cons", "stockholm:GR:SS:r1"],
+  });
+  assert.equal(figure.metadata.renderedRows, 1);
+  assert.equal(figure.metadata.renderedColumns, 18);
+  assert.deepEqual(figure.metadata.tracks, ["stockholm:SS_cons", "stockholm:GR:SS:r1"]);
+  assert.match(figure.svg, /Helix \(H\)/);
+  assert.match(figure.svg, /Strand \(E\)/);
 });
 
 test("Real globins support secondary structure, annotation projection and selected vector export", async () => {

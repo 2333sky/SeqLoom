@@ -11,7 +11,7 @@ export interface GlyphAtlasKey {
 export interface CanvasLike {
   width: number;
   height: number;
-  getContext(type: "2d"): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+  getContext(type: "2d", options?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
 }
 
 const DARK_TEXT = "#171717";
@@ -32,8 +32,10 @@ export class MonochromeGlyphAtlas {
   #rebuildCount = 0;
 
   readonly #createCanvas: (w: number, h: number) => CanvasLike | null;
+  readonly #contextOptions: CanvasRenderingContext2DSettings | undefined;
 
-  constructor(createCanvas?: (w: number, h: number) => CanvasLike | null) {
+  constructor(createCanvas?: (w: number, h: number) => CanvasLike | null, contextOptions?: CanvasRenderingContext2DSettings) {
+    this.#contextOptions = contextOptions;
     this.#createCanvas =
       createCanvas ??
       ((w, h) => {
@@ -83,7 +85,7 @@ export class MonochromeGlyphAtlas {
     canvas.width = totalW;
     canvas.height = totalH;
 
-    const ctx = canvas.getContext("2d");
+    const ctx = canvas.getContext("2d", this.#contextOptions);
     if (!ctx) return false;
 
     ctx.clearRect(0, 0, totalW, totalH);

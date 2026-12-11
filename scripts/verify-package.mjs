@@ -16,6 +16,44 @@ async function checkInstalledBrowser(temp, chromePath) {
     import {Component, createRoot, React} from '/react-bundle.js';
     const source = '>a\\nAAAA\\n>b\\nAAAA\\n';
     try {
+      // Simulate a driver that cannot read its default canvas but can read a
+      // willReadFrequently canvas. Verify the actual installed Viewer, atlas
+      // and PNG exporter all use the fallback and still draw glyph pixels.
+      const originalHtmlContext = HTMLCanvasElement.prototype.getContext;
+      const originalOffscreenContext = typeof OffscreenCanvas !== 'undefined' ? OffscreenCanvas.prototype.getContext : null;
+      const fallbackContexts = {blocked:0, html:0, offscreen:0};
+      HTMLCanvasElement.prototype.getContext = function(type, options) {
+        const ctx = originalHtmlContext.call(this, type, options);
+        if (type === '2d' && options?.willReadFrequently) fallbackContexts.html++;
+        if (type === '2d' && ctx && this.width === 1 && this.height === 1 && !options?.willReadFrequently) {
+          fallbackContexts.blocked++;
+          Object.defineProperty(ctx, 'getImageData', {configurable:true, value:() => { throw Error('forced default canvas readback failure'); }});
+        }
+        return ctx;
+      };
+      if (originalOffscreenContext) OffscreenCanvas.prototype.getContext = function(type, options) {
+        if (type === '2d' && options?.willReadFrequently) fallbackContexts.offscreen++;
+        return originalOffscreenContext.call(this, type, options);
+      };
+      try {
+        const host = document.createElement('div'); host.style.cssText = 'width:800px;height:400px'; document.body.append(host);
+        const fallbackViewer = createViewer(host, {worker:'none', presentation:'embedded'});
+        await fallbackViewer.controller.load(source, {format:'fasta'});
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const matrix = fallbackViewer.root.querySelector('.sl-stage canvas');
+        const ctx = matrix.getContext('2d');
+        const pixels = ctx.getImageData(0, 0, Math.min(100, matrix.width), Math.min(100, matrix.height)).data;
+        const colors = new Set(); for (let i = 0; i < pixels.length; i += 4) colors.add(pixels[i]+','+pixels[i+1]+','+pixels[i+2]+','+pixels[i+3]);
+        const png = await fallbackViewer.exportPngBlob(300, {layout:{widthMm:12}});
+        fallbackViewer.dispose(); host.remove();
+        if (!fallbackContexts.blocked || !fallbackContexts.html || (originalOffscreenContext && !fallbackContexts.offscreen) ||
+            ctx.getContextAttributes?.().willReadFrequently !== true || colors.size < 4 || png.size < 100) {
+          throw Error('Canvas readback fallback failed: ' + JSON.stringify({...fallbackContexts, colors:colors.size, pngBytes:png.size}));
+        }
+      } finally {
+        HTMLCanvasElement.prototype.getContext = originalHtmlContext;
+        if (originalOffscreenContext) OffscreenCanvas.prototype.getContext = originalOffscreenContext;
+      }
       const a = createViewer(document.querySelector('#a'));
       await a.controller.load(source, {format:'fasta'});
       if (!a.controller.workerActive || a.controller.model.width !== 4) throw Error('default module worker failed');
@@ -56,7 +94,7 @@ async function checkInstalledBrowser(temp, chromePath) {
       frame.src = '/csp'; document.body.append(frame);
       const cspResult = await csp; frame.remove();
       a.dispose(); b.dispose(); c.dispose(); element.remove(); URL.revokeObjectURL(blobUrl);
-      window.__packageResult = {defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
+      window.__packageResult = {canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
     } catch (e) { window.__packageResult = {error:String(e?.stack || e)}; }
   </script></body></html>`;
   const cspHtml = `<!doctype html><html><body><div id="fallback"></div><div id="auto"></div><script type="module">
