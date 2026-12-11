@@ -87,7 +87,7 @@ function renderVirtualSvgFrame(svgEl, model, proj, vp) {
   void svgEl.getBoundingClientRect();
 }
 
-async function runRealViewerRafBench(text) {
+async function runRealViewerRafBench(text, rows) {
   const host = document.createElement("div");
   host.style.width = "1160px";
   host.style.height = "680px";
@@ -108,6 +108,13 @@ async function runRealViewerRafBench(text) {
   await second.controller.load(text, { format: "a3m" });
   const secondLoadMs = performance.now() - multiStart;
   const independentModels = viewer.controller.model !== second.controller.model;
+  if (!workerActive || !second.controller.workerActive || !independentModels) {
+    throw new Error("Both viewers must load independently with an active Worker");
+  }
+  if (viewer.controller.model.rowCount !== rows || viewer.controller.model.width !== 2000 ||
+      viewer.controller.model.getInsertionAt(0, 80) !== "gggg") {
+    throw new Error("Unexpected alignment or A3M insertion in browser acceptance");
+  }
 
   const longTasks = [];
   let observer = null;
@@ -165,6 +172,59 @@ async function runRealViewerRafBench(text) {
     peakJsHeapMiB: peakJsHeap === null ? null : Number((peakJsHeap / 1048576).toFixed(1)),
   };
 
+  // Run functional acceptance after timing, so export and decoding are not
+  // counted as interaction frames. Exercise actual browser SVG-to-PNG paths.
+  if (rows === 5000) {
+    viewer.dispatch({ type: "selection.set", target: { kind: "cell", origRow: 0, column: 81 } });
+    const selection = viewer.controller.inspectSelection();
+    if (selection?.symbol !== "A" || selection.residuePosition !== 85) {
+      throw new Error("Browser selection did not preserve A3M insertion coordinates");
+    }
+    const figure = {
+      rows: { mode: "ids", ids: ["r0", "r1"] },
+      columns: { mode: "ranges", ranges: [[1, 3], [8, 10]] },
+      tracks: ["logo"], layout: { widthMm: 12 }, theme: "transparent",
+    };
+    const svg = viewer.exportSvg(figure);
+    if (svg.metadata.renderedRows !== 2 || svg.metadata.renderedColumns !== 6 || !svg.svg.includes("<path")) {
+      throw new Error("Browser SVG range or vector logo export failed");
+    }
+    const png = [];
+    for (const dpi of [300, 600, 1200]) {
+      const blob = await viewer.exportPngBlob(dpi, figure);
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      if (bytes.length < 33 || ![137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value)) {
+        throw new Error("Browser export did not produce a PNG");
+      }
+      let pixelsPerMeter = -1;
+      for (let offset = 8; offset + 12 <= bytes.length;) {
+        const length = view.getUint32(offset);
+        if (offset + 12 + length > bytes.length) throw new Error("Malformed PNG chunk");
+        if (bytes[offset + 4] === 112 && bytes[offset + 5] === 72 && bytes[offset + 6] === 89 && bytes[offset + 7] === 115 && length === 9) {
+          pixelsPerMeter = view.getUint32(offset + 8);
+          break;
+        }
+        offset += length + 12;
+      }
+      const width = view.getUint32(16);
+      if (width !== Math.round(12 / 25.4 * dpi) || pixelsPerMeter !== Math.round(dpi / 0.0254)) {
+        throw new Error("Browser PNG size or resolution metadata is incorrect at " + dpi + " DPI");
+      }
+      const url = URL.createObjectURL(blob);
+      try {
+        const image = await new Promise((resolve, reject) => {
+          const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = url;
+        });
+        const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height;
+        const context = canvas.getContext("2d"); context.drawImage(image, 0, 0);
+        if (context.getImageData(0, 0, 1, 1).data[3] !== 0) throw new Error("Browser PNG transparency was lost");
+      } finally { URL.revokeObjectURL(url); }
+      png.push({ dpi, width, pixelsPerMeter, transparent: true });
+    }
+    res.functionalAcceptance = { a3mInsertionResidue: selection.residuePosition, svgRows: 2, svgColumns: 6, vectorLogo: true, png };
+  }
+
   second.dispose(); secondHost.remove();
   viewer.dispose();
   host.remove();
@@ -175,7 +235,7 @@ async function runDataset(rows, width) {
   const dataset = rows + "x" + width;
   await fetch("/__bench_phase?dataset=" + encodeURIComponent(dataset), { cache: "no-store" });
   const text = buildA3m(rows, width);
-  const realViewerE2E = await runRealViewerRafBench(text);
+  const realViewerE2E = await runRealViewerRafBench(text, rows);
   await fetch("/__bench_phase?dataset=", { cache: "no-store" });
 
   const t0 = performance.now();
