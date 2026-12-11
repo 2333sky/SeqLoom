@@ -138,7 +138,7 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
 
   const userDataDir = mkdtempSync(join(tmpdir(), "seqloom-studio-test-"));
   const chrome = spawn(
-    "/usr/bin/google-chrome",
+    process.env.CHROME_PATH ?? (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : "/usr/bin/chromium"),
     [
       "--headless=new",
       "--no-sandbox",
@@ -156,6 +156,8 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     const wsUrl = await new Promise((resolveWs, rejectWs) => {
       let buf = "";
       const timer = setTimeout(() => rejectWs(new Error("Chrome DevTools timeout")), 15_000);
+      chrome.once("error", (err) => { clearTimeout(timer); rejectWs(err); });
+      chrome.once("exit", (code) => { clearTimeout(timer); rejectWs(new Error(`Chrome exited before DevTools started (${code}): ${buf}`)); });
       chrome.stderr.on("data", (chunk) => {
         buf += chunk.toString();
         const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(buf);

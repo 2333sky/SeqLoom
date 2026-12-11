@@ -106,6 +106,12 @@ export class AlignmentWorkerClient {
     }
   }
 
+  /** Cancel the current load while keeping the client available for later loads. */
+  cancel(): void {
+    this.#generation++;
+    this.#cancelActive("Load cancelled");
+  }
+
   #handleWorkerMessage(resp: WorkerResponse): void {
     if (!resp || typeof resp !== "object" || this.#disposed) return;
     const job = this.#activeJob;

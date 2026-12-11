@@ -83,11 +83,12 @@ function checkMaxBytes(byteLength: number, maxBytes: number, prefix: string): vo
   }
 }
 
-function feedDelimited(parser: A3mFastaStreamParser, text: string, flush: boolean): string {
+function feedDelimited(parser: A3mFastaStreamParser, text: string, flush: boolean, maxLineLength: number): string {
   let start = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text.charCodeAt(i);
     if (ch === 10 || ch === 0) {
+      if (i - start > maxLineLength) throw new SeqLoomError("LIMIT_EXCEEDED", "Input line exceeds maxLineLength");
       let end = i;
       if (end > start && text.charCodeAt(end - 1) === 13) end--;
       if (end > start) parser.feedLine(text.slice(start, end));
@@ -96,6 +97,7 @@ function feedDelimited(parser: A3mFastaStreamParser, text: string, flush: boolea
     }
   }
   const rest = text.slice(start);
+  if (rest.length > maxLineLength) throw new SeqLoomError("LIMIT_EXCEEDED", "Input line exceeds maxLineLength");
   if (flush && rest.length > 0) {
     const clean = rest.endsWith("\r") ? rest.slice(0, -1) : rest;
     if (clean.length > 0) parser.feedLine(clean);
@@ -139,7 +141,7 @@ export function parseAlignment(
 
   const parser = new A3mFastaStreamParser({ format, limits, duplicateNames, blockIndex, sha256 });
   parser.addByteCount(byteLength);
-  feedDelimited(parser, text, true);
+  feedDelimited(parser, text, true, limits.maxLineLength);
   return parser.finish();
 }
 
@@ -170,6 +172,27 @@ function toAsyncIterable(
       };
     },
   };
+}
+
+/** Abort even while a source is waiting for its next chunk. Source cleanup is best effort. */
+async function* abortableInput(source: AsyncIterable<Uint8Array>, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
+  const iterator = source[Symbol.asyncIterator]();
+  try {
+    while (true) {
+      checkAborted(signal);
+      const next = signal ? await new Promise<IteratorResult<Uint8Array>>((resolve, reject) => {
+        const abort = () => reject(new SeqLoomError("CANCELLED", "Parsing cancelled"));
+        signal.addEventListener("abort", abort, { once: true });
+        iterator.next().then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+        if (signal.aborted) abort();
+      }) : await iterator.next();
+      if (next.done) break;
+      yield next.value;
+    }
+  } finally {
+    if (signal?.aborted) void Promise.resolve(iterator.return?.()).catch(() => {});
+    else await iterator.return?.();
+  }
 }
 
 /**
@@ -293,7 +316,7 @@ export async function parseAlignmentStream(
     }
   }
 
-  const decompressed = maybeGunzipStream(tapRaw(toAsyncIterable(input)), signal);
+  const decompressed = maybeGunzipStream(tapRaw(abortableInput(toAsyncIterable(input), signal)), signal);
 
   if (options.format === "a3m" || options.format === "fasta") {
     const parser = new A3mFastaStreamParser({ format: options.format, limits, duplicateNames, blockIndex, sha256: options.sha256 });
@@ -302,9 +325,9 @@ export async function parseAlignmentStream(
     for await (const chunk of decompressed) {
       checkAborted(signal);
       parser.addByteCount(chunk.byteLength);
-      pending = feedDelimited(parser, pending + decoder.decode(chunk, { stream: true }), false);
+      pending = feedDelimited(parser, pending + decoder.decode(chunk, { stream: true }), false, limits.maxLineLength);
     }
-    feedDelimited(parser, pending + decoder.decode(), true);
+    feedDelimited(parser, pending + decoder.decode(), true, limits.maxLineLength);
     if (rawHasher) parser.setSha256(rawHasher.digestHex());
     return parser.finish();
   }

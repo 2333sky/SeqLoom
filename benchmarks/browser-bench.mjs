@@ -6,12 +6,14 @@
  */
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as esbuild from "esbuild";
 
 const ROOT = resolve(import.meta.dirname, "..");
+const BENCH_DURATION_MS = Number(process.env.SEQLOOM_BENCH_DURATION_MS ?? 10000);
+if (!Number.isFinite(BENCH_DURATION_MS) || BENCH_DURATION_MS < 1000) throw new Error("SEQLOOM_BENCH_DURATION_MS must be at least 1000");
 
 const HARNESS_CODE = `
 import {
@@ -91,16 +93,38 @@ async function runRealViewerRafBench(text) {
   const tStart = performance.now();
   const viewer = createViewer(host, { presentation: "studio", theme: "light" });
   await viewer.controller.load(text, { format: "a3m" });
-  const loadToInteractiveMs = performance.now() - tStart;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  const firstPresentedFrameMs = performance.now() - tStart;
   const workerActive = viewer.controller.workerActive;
 
-  // Measure real requestAnimationFrame intervals during continuous scroll updates
+  const secondHost = document.createElement("div");
+  secondHost.style.width = "600px"; secondHost.style.height = "360px";
+  document.body.appendChild(secondHost);
+  const second = createViewer(secondHost, { presentation: "embedded", theme: "light" });
+  const multiStart = performance.now();
+  await second.controller.load(text, { format: "a3m" });
+  const secondLoadMs = performance.now() - multiStart;
+  const independentModels = viewer.controller.model !== second.controller.model;
+
+  const longTasks = [];
+  let observer = null;
+  if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
+    observer = new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((e) => e.duration)));
+    observer.observe({ type: "longtask", buffered: false });
+  }
+  let peakJsHeap = performance.memory?.usedJSHeapSize ?? null;
+  const selectionDelays = [];
+
+  // Presented frame intervals while two instances are mounted, scrolling and zooming.
   const rafDeltas = [];
   await new Promise((resolveRaf) => {
     let prev = performance.now();
     let count = 0;
+    const start = performance.now();
+    let selectionAt = null;
     const step = (now) => {
       if (count > 0) rafDeltas.push(now - prev);
+      if (selectionAt !== null) { selectionDelays.push(now - selectionAt); selectionAt = null; }
       prev = now;
       const vp = viewer.controller.viewport;
       viewer.dispatch({
@@ -108,21 +132,37 @@ async function runRealViewerRafBench(text) {
         x: (count * 173) % Math.max(1, vp.maxScrollX),
         y: (count * 1217) % Math.max(1, vp.maxScrollY),
       });
+      if (count % 30 === 0) {
+        viewer.dispatch({ type: "setZoom", cellWidth: count % 60 === 0 ? 10 : 14 });
+        selectionAt = performance.now();
+        viewer.dispatch({ type: "selection.set", target: { kind: "column", column: 1 + (count % 100) } });
+      }
+      if (performance.memory) peakJsHeap = Math.max(peakJsHeap ?? 0, performance.memory.usedJSHeapSize);
       count++;
-      if (count < 30) requestAnimationFrame(step);
+      if (now - start < window.__SEQLOOM_BENCH_DURATION_MS__) requestAnimationFrame(step);
       else resolveRaf();
     };
     requestAnimationFrame(step);
   });
 
   rafDeltas.sort((a, b) => a - b);
+  selectionDelays.sort((a, b) => a - b);
+  if (observer) { longTasks.push(...observer.takeRecords().map((e) => e.duration)); observer.disconnect(); }
+  const elapsed = rafDeltas.reduce((a, b) => a + b, 0);
   const res = {
     workerActive,
-    loadToInteractiveMs: Number(loadToInteractiveMs.toFixed(1)),
+    firstPresentedFrameMs: Number(firstPresentedFrameMs.toFixed(1)),
+    secondLoadMs: Number(secondLoadMs.toFixed(1)), independentModels,
+    durationMs: Number(elapsed.toFixed(1)), frameIntervals: rafDeltas.length,
+    meanFps: elapsed ? Number((rafDeltas.length * 1000 / elapsed).toFixed(1)) : null,
     rafIntervalMedianMs: Number(percentile(rafDeltas, 50).toFixed(2)),
     rafIntervalP95Ms: Number(percentile(rafDeltas, 95).toFixed(2)),
+    selectionToNextFrameP95Ms: Number(percentile(selectionDelays, 95).toFixed(2)),
+    longTasks: observer ? { count: longTasks.length, maxMs: Math.max(0, ...longTasks) } : null,
+    peakJsHeapMiB: peakJsHeap === null ? null : Number((peakJsHeap / 1048576).toFixed(1)),
   };
 
+  second.dispose(); secondHost.remove();
   viewer.dispose();
   host.remove();
   return res;
@@ -201,7 +241,7 @@ async function runDataset(rows, width) {
 
   return {
     dataset: rows + "x" + width,
-    environment: { userAgent: navigator.userAgent, dpr },
+    environment: { userAgent: navigator.userAgent, platform: navigator.platform, hardwareConcurrency: navigator.hardwareConcurrency, devicePixelRatio: window.devicePixelRatio, drawDpr: dpr, viewport: [innerWidth, innerHeight] },
     slabs: model.slabCount,
     totalInsertions: model.totalInsertions,
     syncParseMs: Number(parseMs.toFixed(1)),
@@ -248,7 +288,7 @@ async function runCdpBenchmark() {
 
   const workerLiteral = JSON.stringify(workerBuilt.outputFiles[0].text).replaceAll("</script>", "<\\/script>");
   const jsBundle = built.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
-  const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};</script><script>${jsBundle}</script></body></html>`;
+  const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};window.__SEQLOOM_BENCH_DURATION_MS__=${BENCH_DURATION_MS};</script><script>${jsBundle}</script></body></html>`;
 
   const server = createServer((_req, res) => {
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -260,7 +300,7 @@ async function runCdpBenchmark() {
 
   const userDataDir = mkdtempSync(join(tmpdir(), "seqloom-chrome-"));
   const chrome = spawn(
-    "/usr/bin/google-chrome",
+    process.env.CHROME_PATH ?? (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : "/usr/bin/chromium"),
     [
       "--headless=new",
       "--no-sandbox",
@@ -278,6 +318,7 @@ async function runCdpBenchmark() {
     const wsUrl = await new Promise((resolveWs, rejectWs) => {
       let buf = "";
       const timer = setTimeout(() => rejectWs(new Error("Timed out waiting for Chrome DevTools")), 15_000);
+      chrome.once("error", (err) => { clearTimeout(timer); rejectWs(err); });
       chrome.stderr.on("data", (chunk) => {
         buf += chunk.toString();
         const m = /DevTools listening on (ws:\/\/[^\s]+)/.exec(buf);

@@ -1,5 +1,6 @@
 import { extname } from "node:path";
 import { createInterface } from "node:readline";
+import { setImmediate as yieldToIo } from "node:timers/promises";
 
 import { SeqLoomError } from "../core/errors.ts";
 import type { AlignmentModel, Format } from "../core/model.ts";
@@ -21,6 +22,17 @@ export const SUPPORTED_MCP_VERSIONS = ["2024-11-05", "2025-03-26"] as const;
 export const MCP_PROTOCOL_VERSION = "2025-03-26";
 export const MCP_SERVER_VERSION = "0.1.0";
 const MAX_JSONRPC_LINE_BYTES = 4 * 1024 * 1024;
+const MAX_CONCURRENT_TOOLS = 4;
+const MAX_QUEUED_TOOLS = 32;
+
+function checkCancelled(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Request cancelled");
+}
+
+async function cancellationPoint(signal?: AbortSignal): Promise<void> {
+  await yieldToIo();
+  checkCancelled(signal);
+}
 
 export interface JsonRpcRequest {
   readonly jsonrpc: "2.0";
@@ -313,6 +325,29 @@ export class SeqLoomMcpServer {
   readonly sandbox: DirectorySandbox;
   readonly cache: ReadOnlyModelCache;
   readonly #activeRequests = new Map<string | number, AbortController>();
+  #runningTools = 0;
+  readonly #toolQueue: Array<() => void> = [];
+
+  async #acquireTool(signal: AbortSignal): Promise<void> {
+    checkCancelled(signal);
+    if (this.#runningTools < MAX_CONCURRENT_TOOLS) { this.#runningTools++; return; }
+    if (this.#toolQueue.length >= MAX_QUEUED_TOOLS) throw new SeqLoomError("LIMIT_EXCEEDED", "MCP request queue is full");
+    await new Promise<void>((resolve, reject) => {
+      const start = () => { signal.removeEventListener("abort", cancel); this.#runningTools++; resolve(); };
+      const cancel = () => {
+        const i = this.#toolQueue.indexOf(start);
+        if (i >= 0) this.#toolQueue.splice(i, 1);
+        reject(new SeqLoomError("CANCELLED", "Queued request cancelled"));
+      };
+      signal.addEventListener("abort", cancel, { once: true });
+      this.#toolQueue.push(start);
+    });
+  }
+
+  #releaseTool(): void {
+    this.#runningTools--;
+    this.#toolQueue.shift()?.();
+  }
 
   constructor(options: McpServerOptions) {
     this.sandbox = new DirectorySandbox(options.sandbox);
@@ -320,15 +355,21 @@ export class SeqLoomMcpServer {
   }
 
   async handleRequest(req: JsonRpcRequest): Promise<JsonRpcResponse | null> {
-    if (!req || req.jsonrpc !== "2.0" || typeof req.method !== "string") {
+    const validId = req?.id === undefined || req?.id === null || typeof req?.id === "string" ||
+      (typeof req?.id === "number" && Number.isFinite(req.id));
+    if (!req || typeof req !== "object" || Array.isArray(req) || req.jsonrpc !== "2.0" || typeof req.method !== "string" || !validId) {
       return {
         jsonrpc: "2.0",
-        id: req?.id ?? null,
+        id: validId ? req?.id ?? null : null,
         error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" },
       };
     }
 
     const isNotification = req.id === undefined;
+
+    if (req.id !== undefined && req.id !== null && this.#activeRequests.has(req.id)) {
+      return { jsonrpc: "2.0", id: req.id, error: { code: -32600, message: "Request ID is already active" } };
+    }
 
     if (req.method === "notifications/initialized") {
       return null;
@@ -338,15 +379,13 @@ export class SeqLoomMcpServer {
       const targetId = req.params?.requestId as string | number | undefined;
       if (targetId !== undefined) {
         const ctrl = this.#activeRequests.get(targetId);
-        if (ctrl) {
-          ctrl.abort();
-          this.#activeRequests.delete(targetId);
-        }
+        if (ctrl) ctrl.abort();
       }
       return null;
     }
 
     if (req.method === "initialize") {
+      if (isNotification) return null;
       const requested = typeof req.params?.protocolVersion === "string" ? req.params.protocolVersion : null;
       // Per MCP spec: negotiate supported version; if client version is unsupported, return server's latest supported version
       const negotiated =
@@ -370,6 +409,7 @@ export class SeqLoomMcpServer {
     }
 
     if (req.method === "tools/list") {
+      if (isNotification) return null;
       return {
         jsonrpc: "2.0",
         id: req.id ?? null,
@@ -381,6 +421,7 @@ export class SeqLoomMcpServer {
       const name = req.params?.name;
       const args = (req.params?.arguments ?? {}) as Record<string, unknown>;
       if (typeof name !== "string") {
+        if (isNotification) return null;
         return {
           jsonrpc: "2.0",
           id: req.id ?? null,
@@ -393,8 +434,13 @@ export class SeqLoomMcpServer {
         this.#activeRequests.set(req.id, ctrl);
       }
 
+      let acquired = false;
       try {
+        await this.#acquireTool(ctrl.signal);
+        acquired = true;
         const data = await this.callTool(name, args, ctrl.signal);
+        checkCancelled(ctrl.signal);
+        if (isNotification) return null;
         return {
           jsonrpc: "2.0",
           id: req.id ?? null,
@@ -405,6 +451,7 @@ export class SeqLoomMcpServer {
           },
         };
       } catch (err) {
+        if (isNotification) return null;
         const payload =
           err instanceof SeqLoomError
             ? err.toJSON()
@@ -418,6 +465,7 @@ export class SeqLoomMcpServer {
           },
         };
       } finally {
+        if (acquired) this.#releaseTool();
         if (req.id !== undefined && req.id !== null) {
           this.#activeRequests.delete(req.id);
         }
@@ -469,6 +517,7 @@ export class SeqLoomMcpServer {
     args: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
+    checkCancelled(signal);
     const src = this.#parseCommonSourceArgs(args);
 
     switch (name) {
@@ -492,6 +541,7 @@ export class SeqLoomMcpServer {
           blockIndex: model.source.blockIndex,
           chainLengths: model.source.chainLengths ?? null,
           chainCardinality: model.source.chainCardinality ?? null,
+          chainMetadataStatus: model.source.chainMetadataStatus,
           blockCount: model.source.blockCount ?? 1,
           embeddedTracks: model.embeddedTracks.map((t) => ({ id: t.id, label: t.label, kind: t.data.kind })),
           diagnostics: model.diagnostics,
@@ -531,6 +581,7 @@ export class SeqLoomMcpServer {
           refIdx = r.value;
         }
 
+        await cancellationPoint(signal);
         const proj = buildProjection(model, { referenceRow: refIdx, nameQuery: search, sort: sortRaw as RowSortMode });
         const sliceEnd = Math.min(proj.visibleRows.length, offset + limit);
         const rows = [];
@@ -547,6 +598,7 @@ export class SeqLoomMcpServer {
             ...(pair ? { identity: pair.identity, coverage: pair.coverage } : {}),
           });
         }
+        await cancellationPoint(signal);
         return {
           cacheHit,
           identity: modelIdentityPayload(model, rawSha256),
@@ -641,11 +693,13 @@ export class SeqLoomMcpServer {
           { format: src.format, blockIndex: src.blockIndex, expectedSourceSha256: src.expectedSourceSha256, signal },
           this.sandbox,
         );
+        await cancellationPoint(signal);
         const columnStats = cols.map((c) => columnStatistics(model, c, { logoMode }));
         const insertions =
           args.includeInsertions === true
             ? allInsertionStatistics(model).filter((b) => !b.available || b.affected > 0)
             : undefined;
+        await cancellationPoint(signal);
         return {
           cacheHit,
           identity: modelIdentityPayload(model, rawSha256),
@@ -686,11 +740,13 @@ export class SeqLoomMcpServer {
         );
         const spec: FigureSpec = (args.spec as FigureSpec | undefined) ?? { schemaVersion: 1 };
         const tracks = Array.isArray(args.tracks) ? (args.tracks as TrackSpec[]) : [];
+        await cancellationPoint(signal);
 
         const isPng = extname(args.outputPath).toLowerCase() === ".png";
         if (isPng) {
           const res = await renderFigurePng(model, spec, tracks);
-          const writtenPath = await this.sandbox.safeWriteFile(args.outputPath, res.png, overwrite);
+          await cancellationPoint(signal);
+          const writtenPath = await this.sandbox.safeWriteFile(args.outputPath, res.png, overwrite, signal);
           return {
             cacheHit,
             identity: modelIdentityPayload(model, rawSha256),
@@ -705,7 +761,8 @@ export class SeqLoomMcpServer {
           };
         }
         const res = renderFigureSvg(model, spec, tracks);
-        const writtenPath = await this.sandbox.safeWriteFile(args.outputPath, res.svg, overwrite);
+        await cancellationPoint(signal);
+        const writtenPath = await this.sandbox.safeWriteFile(args.outputPath, res.svg, overwrite, signal);
         return {
           cacheHit,
           identity: modelIdentityPayload(model, rawSha256),
@@ -728,6 +785,7 @@ export class SeqLoomMcpServer {
 export async function runMcpStdioServer(options: McpServerOptions): Promise<number> {
   const server = new SeqLoomMcpServer(options);
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const pending = new Set<Promise<void>>();
 
   for await (const line of rl) {
     if (!line.trim()) continue;
@@ -754,12 +812,16 @@ export async function runMcpStdioServer(options: McpServerOptions): Promise<numb
       continue;
     }
 
-    const resp = await server.handleRequest(req);
-    if (resp !== null) {
-      process.stdout.write(`${JSON.stringify(resp)}\n`);
-    }
+    const task = server.handleRequest(req).then((resp) => {
+      if (resp !== null) process.stdout.write(`${JSON.stringify(resp)}\n`);
+    }).catch((err: unknown) => {
+      process.stderr.write(`MCP request failed: ${err instanceof Error ? err.message : String(err)}\n`);
+    });
+    pending.add(task);
+    void task.finally(() => pending.delete(task));
   }
 
+  await Promise.allSettled(pending);
   server.cache.clear();
   return 0;
 }

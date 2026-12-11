@@ -19,4 +19,5 @@ jobs:
       - run: npm run build
       - run: npm run build:studio
       - run: npm test
+      - run: npm run test:package
       - run: npm run bench:bundle

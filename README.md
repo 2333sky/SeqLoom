@@ -123,6 +123,10 @@ viewer.dispatch({
 
 Programmatic selection is silent by default to prevent feedback loops between linked viewers. The SDK also exposes theme tokens, track management, state export/restore, SVG/PNG export and Worker configuration.
 
+The React wrapper updates `source`, `format`, `tracks`, `presentation`, `theme`, `themeTokens`, `palette` and callbacks after mount. `worker`, `locale` and `features` are mount-time options; remount to change them. Theme token updates merge into the existing inline tokens; remount to remove an individual token. Tracks are validated again when a model becomes ready. A reused model-local track is rejected if it was previously attached to a different parsed alignment; bind reusable tracks to an explicit alignment or sequence identity, or supply a new model-local track for the new model.
+
+The unbundled ESM Viewer resolves its default module Worker relative to the installed package. Bundlers may relocate the Viewer without copying that Worker. In that case, bundle/copy `seqloom/worker/entry` as a separate asset and pass `worker: () => new Worker('/assets/seqloom-worker.js', { type: 'module' })`. Pass `worker: 'none'` for in-process parsing when CSP prohibits Workers. A Worker constructor failure falls back to in-process parsing; an asynchronous Worker startup/execution error is reported to the host, not silently retried. The offline Studio embeds its Worker as a Blob and therefore requires `worker-src blob:` if a CSP is applied.
+
 For a working plain-browser example, build the project and serve the repository root with a static HTTP server (for example, `python3 -m http.server 8000`), then open `http://localhost:8000/examples/plain-html.html`.
 
 - [Plain HTML / Web Component multi-instance example](examples/plain-html.html)
@@ -197,7 +201,7 @@ Multi-step clients can pass `expectedSourceSha256` and `blockIndex` to pin the i
 
 MCP is optional: non-MCP harnesses can use the CLI or ESM API. These file-based operations do not directly control a running browser Viewer; interactive control belongs to the host's SDK integration.
 
-**Security boundary:** The MCP server enforces configured read/write directory restrictions and atomic no-overwrite creation. These are application-level controls, not a replacement for OS/container isolation in untrusted or multi-tenant environments. Cancellation through stdio and resource hardening remain tracked in Issue #2.
+**Security boundary:** The MCP server enforces configured read/write directory restrictions and atomic output commits. These are application-level controls, not a replacement for OS/container isolation in untrusted or multi-tenant environments. Stdio accepts up to four concurrent tool calls and 32 queued calls. Cancellation is processed independently of the queue and is checked during file reads, around synchronous computation, and before output commit. Synchronous JavaScript and the atomic commit cannot be interrupted mid-operation; cancellation received after the commit is too late to undo the file. Slow stream producers should support cancellation for prompt resource cleanup. Input defaults include a 512 MiB raw and decompressed limit and a 16 Mi-character maximum A3M/FASTA line.
 
 ## Scientific model
 
@@ -213,7 +217,11 @@ MCP is optional: non-MCP harnesses can use the CLI or ESM API. These file-based 
 
 SeqLoom currently targets **protein** MSAs. It visualizes existing alignments and annotations; it is not an alignment algorithm, structure predictor or DSSP calculator. Use explicit `format: "a3m"` or `format: "fasta"` when format detection is ambiguous.
 
-Explicit A3M and aligned FASTA support single-pass streaming, including incremental raw hashing. Auto detection, Clustal and Stockholm currently use bounded buffering. Chain metadata is not yet a validated chain-level mapping contract.
+Explicit A3M and aligned FASTA support single-pass streaming, including incremental raw hashing. Auto detection, Clustal and Stockholm currently use bounded buffering.
+
+`source.chainMetadataStatus` is `absent`, `unverified`, `valid` or `invalid`. `valid` means that the two header arrays contain the same number of positive safe integers within the configured width limit and that the sum of **unique-chain** lengths equals the alignment width. Cardinalities describe copies and are not multiplied into that width. This is a structural check, not biological confirmation of the chain identities. Treat `chainLengths` and `chainCardinality` as untrusted header values unless the status is `valid`; invalid metadata produces diagnostics while the MSA remains available. Legacy transfer data without a status is `unverified` when it contains chain values.
+
+`AlignmentModel.insertionStore` returns a snapshot. The explicitly unsafe borrowed view is for trusted read-only algorithms and must never be mutated, transferred or retained after model transfer. Constructing a model from transferable data takes ownership and detaches the supplied buffers; `toTransferable()` moves them out without copying the matrix and invalidates scientific queries on the original model. Metadata remains readable. Do not share or reuse the transferred views.
 
 ### A3M: preserve biology, keep the matrix clean
 
@@ -281,6 +289,7 @@ npm run typecheck
 npm run build
 npm run build:studio
 npm test
+npm run test:package
 npm run bench:bundle
 npm run bench:browser
 ```
@@ -299,7 +308,7 @@ The package exports compiled ESM and TypeScript declarations. It is still marked
 npm pack
 ```
 
-The tarball is intended for local integration experiments. Installing and testing it from independent consumer projects, including default Worker asset resolution with bundlers, remains part of the release checklist. Do not assume a registry install of `seqloom` is available.
+`npm run test:package` installs a real tarball into an empty project and checks Node ESM, declarations, CLI/MCP agreement, an esbuild React consumer, and Worker assets. With `CHROME_PATH` set to a Chromium executable (or `/usr/bin/google-chrome` installed), it also runs the installed default, injected and Blob Workers, Web Component and bundled React consumer. It does not prove every bundler or CSP configuration. Do not assume a registry install of `seqloom` is available; package naming and the `private` flag still require a release decision.
 
 ## Project status and roadmap
 
@@ -307,10 +316,10 @@ SeqLoom is an independent Alpha-stage project evolving from Pi-MSA Studio.
 
 | Implemented foundation | Remaining stabilization |
 | --- | --- |
-| Four parsers, typed alignment model and identity-aware coordinates | Model buffer ownership and multimer metadata validation |
-| Worker-backed Canvas Viewer, standalone Studio and SDK | Longer browser benchmarks, React source/track lifecycle and cross-host regression |
+| Four parsers, typed alignment model, buffer ownership and identity-aware coordinates | Biological validation of chain metadata and broader real-data regression |
+| Worker-backed Canvas Viewer, standalone Studio and SDK | Safari/WKWebView benchmarks, full memory accounting and cross-host regression |
 | Vector SVG and high-resolution PNG export | Legacy Studio feature and real-data figure regression |
-| Stateless CLI and MCP stdio tools | Cancellation, bounded resources and independent client/installation tests |
+| Stateless CLI, bounded MCP stdio and independent installation checks | Shared-directory OS isolation, target-browser acceptance and remaining release gates |
 
 Follow [Issue #2 — stabilization and host-agnostic SDK release gates](https://github.com/2333sky/SeqLoom/issues/2) for the outstanding work. A green CI is not equivalent to a completed production release.
 

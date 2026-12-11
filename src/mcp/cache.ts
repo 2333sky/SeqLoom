@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { constants as fsConstants } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { SeqLoomError } from "../core/errors.ts";
-import type { AlignmentModel, Format } from "../core/model.ts";
-import { parseAlignmentStream } from "../parsers/index.ts";
+import { MAX_COORD_CACHE_BYTES, type AlignmentModel, type Format } from "../core/model.ts";
+import { DEFAULT_PARSE_LIMITS, parseAlignmentStream } from "../parsers/index.ts";
 import type { DirectorySandbox } from "./sandbox.ts";
 
 interface CacheEntry {
@@ -15,6 +15,8 @@ interface CacheEntry {
 export interface ModelCacheOptions {
   readonly maxEntries?: number;
   readonly maxBytes?: number;
+  /** Maximum raw file bytes, checked before and during hashing. */
+  readonly maxRawBytes?: number;
 }
 
 export interface CacheLoadOptions {
@@ -32,6 +34,22 @@ export interface CacheLoadResult {
 
 const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 
+function estimateMetadataBytes(value: unknown, seen = new WeakSet<object>()): number {
+  if (typeof value === "string") return value.length * 2;
+  if (!value || typeof value !== "object" || seen.has(value)) return 8;
+  seen.add(value);
+  if (ArrayBuffer.isView(value)) return value.byteLength;
+  if (value instanceof ArrayBuffer) return value.byteLength;
+  if (Array.isArray(value)) {
+    let bytes = 64 + value.length * 8;
+    for (const child of value) bytes += estimateMetadataBytes(child, seen);
+    return bytes;
+  }
+  let bytes = 64;
+  for (const [key, child] of Object.entries(value)) bytes += 16 + key.length * 2 + estimateMetadataBytes(child, seen);
+  return bytes;
+}
+
 /**
  * Content-verified read-only LRU cache keyed strictly by (rawSha256, format, blockIndex) (v0.3 P0 #5).
  * NEVER relies on mtimeMs + size alone as a strong version verifier: even equal-length replacements
@@ -40,6 +58,7 @@ const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 export class ReadOnlyModelCache {
   readonly #maxEntries: number;
   readonly #maxBytes: number;
+  readonly #maxRawBytes: number;
   readonly #entries = new Map<string, CacheEntry>();
 
   #usedBytes = 0;
@@ -49,6 +68,8 @@ export class ReadOnlyModelCache {
   constructor(options: ModelCacheOptions = {}) {
     this.#maxEntries = Math.max(1, options.maxEntries ?? 16);
     this.#maxBytes = Math.max(1024 * 1024, options.maxBytes ?? 256 * 1024 * 1024);
+    this.#maxRawBytes = options.maxRawBytes ?? DEFAULT_PARSE_LIMITS.maxBytes;
+    if (!Number.isSafeInteger(this.#maxRawBytes) || this.#maxRawBytes <= 0) throw new SeqLoomError("INVALID_ARGUMENT", "maxRawBytes must be a positive safe integer");
   }
 
   get hits(): number {
@@ -77,6 +98,7 @@ export class ReadOnlyModelCache {
       if (bytesRead === 0) break;
       hash.update(buf.subarray(0, bytesRead));
       offset += bytesRead;
+      if (offset > this.#maxRawBytes) throw new SeqLoomError("LIMIT_EXCEEDED", "Raw input exceeds maxRawBytes");
     }
     return { sha256: hash.digest("hex"), bytes: offset };
   }
@@ -114,6 +136,7 @@ export class ReadOnlyModelCache {
     }
 
     try {
+      if (initialSize > this.#maxRawBytes) throw new SeqLoomError("LIMIT_EXCEEDED", "Raw input exceeds maxRawBytes");
       // 1. Compute real cryptographic content digest over the opened FD (strong identity!)
       const { sha256: rawSha256 } = await this.#hashFileHandle(fh, signal);
 
@@ -139,6 +162,7 @@ export class ReadOnlyModelCache {
       // 2. Cache miss: stream parse directly from the SAME opened file descriptor from offset 0
       this.#misses++;
       const readHash = createHash("sha256");
+      const maxRawBytes = this.#maxRawBytes;
       async function* fdChunks(): AsyncGenerator<Uint8Array> {
         const chunkBuf = Buffer.allocUnsafe(64 * 1024);
         let pos = 0;
@@ -150,6 +174,7 @@ export class ReadOnlyModelCache {
           slice.set(chunkBuf.subarray(0, bytesRead));
           readHash.update(slice);
           pos += bytesRead;
+          if (pos > maxRawBytes) throw new SeqLoomError("LIMIT_EXCEEDED", "Raw input exceeds maxRawBytes");
           yield slice;
         }
       }
@@ -172,9 +197,18 @@ export class ReadOnlyModelCache {
         );
       }
 
+      // Another concurrent load may have populated the same content key while this one parsed.
+      const raced = this.#entries.get(key);
+      if (raced) {
+        this.#entries.delete(key);
+        this.#entries.set(key, raced);
+        return { model: raced.model, cacheHit: true, rawSha256 };
+      }
+
       // Accurate memory accounting: actual slab bytes + CSR bytes + row metadata overhead
-      const rowMetaEstimate = model.rowCount * 96;
-      const estimatedBytes = model.allocatedBytes + rowMetaEstimate + 8192;
+      const rowMetaEstimate = model.rows.reduce((sum, row) => sum + 256 + 2 * (row.id.length + row.name.length + row.description.length), 0);
+      // Reserve space for the model's bounded coordinate and sequence identity caches.
+      const estimatedBytes = model.allocatedBytes + rowMetaEstimate + estimateMetadataBytes(model.embeddedTracks) + estimateMetadataBytes(model.diagnostics) + MAX_COORD_CACHE_BYTES + 256 * 1024;
 
       while (
         this.#entries.size >= this.#maxEntries ||

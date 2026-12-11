@@ -1,0 +1,112 @@
+[
+  {
+    "dataset": "5000x2000",
+    "environment": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+      "platform": "Linux x86_64",
+      "hardwareConcurrency": 9,
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "viewport": [
+        1280,
+        800
+      ]
+    },
+    "slabs": 5,
+    "totalInsertions": 1000,
+    "syncParseMs": 489.4,
+    "syncSummaryMs": 79.2,
+    "realViewerWorkerE2E": {
+      "workerActive": true,
+      "firstPresentedFrameMs": 874.1,
+      "secondLoadMs": 828.7,
+      "independentModels": true,
+      "durationMs": 10016.3,
+      "frameIntervals": 600,
+      "meanFps": 59.9,
+      "rafIntervalMedianMs": 16.7,
+      "rafIntervalP95Ms": 16.7,
+      "selectionToNextFrameP95Ms": 13,
+      "longTasks": {
+        "count": 0,
+        "maxMs": 0
+      },
+      "peakJsHeapMiB": 37.8
+    },
+    "drawMicrobench": {
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 2.8,
+        "p95DrawMs": 3.2
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 2.3,
+        "p95DrawMs": 2.9
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 36.4,
+        "p95DrawMs": 95.9
+      },
+      "drawSpeedupCanvasVsSvg": 13
+    },
+    "jsHeapMiB": 37.8
+  },
+  {
+    "dataset": "10000x2000",
+    "environment": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+      "platform": "Linux x86_64",
+      "hardwareConcurrency": 9,
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "viewport": [
+        1280,
+        800
+      ]
+    },
+    "slabs": 10,
+    "totalInsertions": 2000,
+    "syncParseMs": 1017.6,
+    "syncSummaryMs": 147.3,
+    "realViewerWorkerE2E": {
+      "workerActive": true,
+      "firstPresentedFrameMs": 1494.9,
+      "secondLoadMs": 1378.7,
+      "independentModels": true,
+      "durationMs": 10016.3,
+      "frameIntervals": 599,
+      "meanFps": 59.8,
+      "rafIntervalMedianMs": 16.7,
+      "rafIntervalP95Ms": 16.8,
+      "selectionToNextFrameP95Ms": 11.5,
+      "longTasks": {
+        "count": 0,
+        "maxMs": 0
+      },
+      "peakJsHeapMiB": 37.8
+    },
+    "drawMicrobench": {
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 2.9,
+        "p95DrawMs": 3.6
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 2.5,
+        "p95DrawMs": 2.9
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 33.7,
+        "p95DrawMs": 54.8
+      },
+      "drawSpeedupCanvasVsSvg": 11.6
+    },
+    "jsHeapMiB": 37.8
+  }
+]

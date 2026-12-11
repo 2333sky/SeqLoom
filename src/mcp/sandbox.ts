@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { constants as fsConstants, existsSync, lstatSync, realpathSync } from "node:fs";
-import { open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { constants as fsConstants, existsSync, linkSync, lstatSync, realpathSync, renameSync, unlinkSync } from "node:fs";
+import { open, unlink, type FileHandle } from "node:fs/promises";
 import { basename, dirname, resolve, sep } from "node:path";
 import { SeqLoomError } from "../core/errors.ts";
 
@@ -162,62 +162,37 @@ export class DirectorySandbox {
 
   /**
    * Atomic, symlink-safe file writer (v0.3 P0 #6):
-   * - `overwrite === false`: kernel-atomic exclusive creation (O_CREAT | O_EXCL | O_NOFOLLOW).
-   * - `overwrite === true`: writes to unique sibling temp file (O_CREAT | O_EXCL | O_NOFOLLOW),
-   *   then atomically renames over target; cleans up partial temp file on any error.
+   * Stages into an exclusive sibling temporary file, then atomically commits with
+   * a hard link (no overwrite) or rename (overwrite). Cancellation before the
+   * commit removes the staged file. Shared directories still require OS isolation.
    */
   async safeWriteFile(
     rawPath: string,
     data: Uint8Array | string,
     overwrite = false,
+    signal?: AbortSignal,
   ): Promise<string> {
+    const checkCancelled = () => { if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Output write cancelled"); };
+    checkCancelled();
     const finalPath = this.resolveWritePath(rawPath, overwrite);
     const bytes = typeof data === "string" ? Buffer.from(data, "utf8") : data;
-
-    if (!overwrite) {
-      let fh: FileHandle | null = null;
-      let created = false;
-      try {
-        fh = await open(
-          finalPath,
-          fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
-          0o644,
-        );
-        created = true;
-        await fh.writeFile(bytes);
-        await fh.close();
-        fh = null;
-        return finalPath;
-      } catch (err) {
-        if (fh) await fh.close().catch(() => {});
-        if (created) await unlink(finalPath).catch(() => {});
-        const code = (err as NodeJS.ErrnoException)?.code;
-        if (code === "EEXIST") {
-          throw new SeqLoomError(
-            "ACCESS_DENIED",
-            "Output file already exists (atomic exclusive create rejected); set overwrite=true to replace it",
-          );
-        }
-        if (code === "ELOOP" || code === "EISDIR" || code === "EACCES") {
-          throw new SeqLoomError("ACCESS_DENIED", `Access denied writing output path (${code})`);
-        }
-        throw err;
-      }
-    }
-
-    // overwrite === true: atomic temp-file staging + rename
+    // Stage both exclusive and overwrite writes, so cancellation never exposes partial output.
     const parent = dirname(finalPath);
     const tmpPath = resolve(parent, `.seqloom-tmp-${randomBytes(12).toString("hex")}`);
     let fh: FileHandle | null = null;
+    let staged = false;
     try {
       fh = await open(
         tmpPath,
         fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | O_NOFOLLOW,
         0o644,
       );
-      await fh.writeFile(bytes);
+      staged = true;
+      checkCancelled();
+      await fh.writeFile(bytes, { signal });
       await fh.close();
       fh = null;
+      checkCancelled();
 
       // Re-verify target is not a symlink or directory right before atomic rename
       try {
@@ -229,11 +204,15 @@ export class DirectorySandbox {
         if (err instanceof SeqLoomError) throw err;
       }
 
-      await rename(tmpPath, finalPath);
+      checkCancelled();
+      // No event-loop turn between the final cancellation check and the atomic commit.
+      if (overwrite) renameSync(tmpPath, finalPath);
+      else { linkSync(tmpPath, finalPath); try { unlinkSync(tmpPath); } catch { /* committed; cleanup is best effort */ } }
       return finalPath;
     } catch (err) {
       if (fh) await fh.close().catch(() => {});
-      await unlink(tmpPath).catch(() => {});
+      if (staged) await unlink(tmpPath).catch(() => {});
+      if (signal?.aborted) throw new SeqLoomError("CANCELLED", "Output write cancelled");
       if (err instanceof SeqLoomError) throw err;
       throw new SeqLoomError(
         "ACCESS_DENIED",

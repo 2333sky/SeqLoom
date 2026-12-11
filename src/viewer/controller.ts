@@ -218,7 +218,7 @@ export class ViewerController {
   }
 
   get externalTracks(): readonly TrackSpec[] {
-    return this.#externalTracks;
+    return [...this.#externalTracks];
   }
 
   subscribe(listener: ViewerListener): () => void {
@@ -352,8 +352,8 @@ export class ViewerController {
       this.#emitView("model.ready");
       return model;
     } catch (err) {
-      this.#loading = false;
-      if (!(err instanceof SeqLoomError && err.code === "CANCELLED")) {
+      if (gen === this.#generation) this.#loading = false;
+      if (gen === this.#generation && !(err instanceof SeqLoomError && err.code === "CANCELLED")) {
         this.#emit({
           type: "error",
           code: err instanceof SeqLoomError ? err.code : "INTERNAL_ERROR",
@@ -362,6 +362,14 @@ export class ViewerController {
       }
       throw err;
     }
+  }
+
+  /** Cancel a pending load without disposing the viewer or replacing its current model. */
+  cancelPendingLoad(): void {
+    if (this.#disposed || !this.#loading) return;
+    this.#generation++;
+    this.#loading = false;
+    this.#workerClient.cancel();
   }
 
   /** Updates container width without reloading the alignment or losing ViewState. */

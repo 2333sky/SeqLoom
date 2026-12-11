@@ -1,0 +1,140 @@
+/** Build a tarball, install it into an empty project, and exercise its public Node entry points. */
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
+
+const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const temp = mkdtempSync(join(tmpdir(), 'seqloom-package-'));
+const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+async function checkInstalledBrowser(temp, chromePath) {
+  const html = `<!doctype html><html><body><div id="a"></div><div id="b"></div><div id="c"></div><script type="module">
+    import {createViewer, registerSeqLoomViewer} from '/node_modules/seqloom/dist/viewer/index.js';
+    import {Component, createRoot, React} from '/react-bundle.js';
+    const source = '>a\\nAAAA\\n>b\\nAAAA\\n';
+    try {
+      const a = createViewer(document.querySelector('#a'));
+      await a.controller.load(source, {format:'fasta'});
+      if (!a.controller.workerActive || a.controller.model.width !== 4) throw Error('default module worker failed');
+      const b = createViewer(document.querySelector('#b'), {worker: () => new Worker('/node_modules/seqloom/dist/worker/entry.js', {type:'module'})});
+      await b.controller.load(source, {format:'fasta'});
+      if (!b.controller.workerActive || b.controller.model.width !== 4) throw Error('injected worker failed');
+      const workerSource = await (await fetch('/worker.js')).text();
+      const blobUrl = URL.createObjectURL(new Blob([workerSource], {type:'text/javascript'}));
+      const c = createViewer(document.querySelector('#c'), {worker: () => new Worker(blobUrl, {type:'module'})});
+      await c.controller.load(source, {format:'fasta'});
+      if (!c.controller.workerActive || c.controller.model.width !== 4) throw Error('blob worker failed');
+      registerSeqLoomViewer(); const element = document.createElement('seqloom-viewer');
+      document.body.append(element);
+      const ready = new Promise((resolve, reject) => {
+        element.addEventListener('seqloom-model-ready', resolve, {once:true});
+        element.addEventListener('seqloom-error', (e) => reject(Error(e.detail.message)), {once:true});
+      });
+      element.source = source; await ready;
+      if (element.instance.controller.model.width !== 4) throw Error('web component failed');
+      const reactHost = document.createElement('div'); document.body.append(reactHost);
+      const root = createRoot(reactHost);
+      const reactReady = new Promise((resolve, reject) => root.render(React.createElement(Component, {
+        source, format:'fasta', worker: () => new Worker('/worker.js', {type:'module'}),
+        onEvent: (ev) => { if (ev.type === 'model.ready') resolve(); if (ev.type === 'error') reject(Error(ev.message)); }
+      })));
+      await reactReady;
+      root.unmount(); reactHost.remove();
+      a.dispose(); b.dispose(); c.dispose(); element.remove(); URL.revokeObjectURL(blobUrl);
+      window.__packageResult = {defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true};
+    } catch (e) { window.__packageResult = {error:String(e?.stack || e)}; }
+  </script></body></html>`;
+  const server = createServer((req, res) => {
+    if (req.url === '/') { res.writeHead(200, {'content-type':'text/html'}); res.end(html); return; }
+    const path = resolve(temp, `.${req.url}`);
+    if (!path.startsWith(`${temp}/`) || !existsSync(path)) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, {'content-type':'text/javascript'}); res.end(readFileSync(path));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const profile = join(temp, 'chrome-profile');
+  const chrome = spawn(chromePath, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`], {stdio:['ignore','ignore','pipe']});
+  try {
+    const wsUrl = await new Promise((resolve, reject) => {
+      let log = '';
+      const timer = setTimeout(() => reject(Error(`Browser startup timeout: ${log}`)), 15000);
+      chrome.stderr.on('data', (chunk) => { log += chunk; const match = /DevTools listening on (ws:\/\/[^\s]+)/.exec(log); if (match) { clearTimeout(timer); resolve(match[1]); } });
+      chrome.once('error', (error) => { clearTimeout(timer); reject(error); });
+      chrome.once('exit', (code) => { clearTimeout(timer); reject(Error(`Browser exited (${code}): ${log}`)); });
+    });
+    const base = wsUrl.replace(/^ws:/, 'http:').replace(/\/devtools\/browser\/.*$/, '');
+    let page;
+    for (let i = 0; i < 50 && !page; i++) {
+      page = (await (await fetch(`${base}/json/list`)).json()).find((p) => p.type === 'page' && p.url.startsWith('http://127.0.0.1'));
+      if (!page) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!page) throw Error('Browser page not found');
+    const ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => { ws.addEventListener('open', resolve, {once:true}); ws.addEventListener('error', reject, {once:true}); });
+    let id = 0;
+    const evaluate = (expression) => new Promise((resolve, reject) => {
+      const current = ++id;
+      const onMessage = (event) => { const reply = JSON.parse(event.data); if (reply.id !== current) return; ws.removeEventListener('message', onMessage); reply.error ? reject(Error(reply.error.message)) : resolve(reply.result.result.value); };
+      ws.addEventListener('message', onMessage);
+      ws.send(JSON.stringify({id:current, method:'Runtime.evaluate', params:{expression, returnByValue:true}}));
+    });
+    let result;
+    for (let i = 0; i < 200 && !result; i++) { result = await evaluate('window.__packageResult'); if (!result) await new Promise((r) => setTimeout(r, 100)); }
+    ws.close();
+    if (!result || result.error) throw Error(`Installed browser checks failed: ${result?.error ?? 'timeout'}`);
+    return result;
+  } finally {
+    const exited = new Promise((resolve) => { if (chrome.exitCode !== null) resolve(); else chrome.once('exit', resolve); });
+    chrome.kill('SIGKILL'); await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
+    server.close();
+  }
+}
+try {
+  const packOutput = run('npm', ['pack', '--json', '--pack-destination', temp], repo);
+  const jsonStart = packOutput.indexOf('\n[');
+  const packed = JSON.parse(jsonStart < 0 ? packOutput : packOutput.slice(jsonStart + 1));
+  const tarball = join(temp, packed[0].filename);
+  writeFileSync(join(temp, 'package.json'), '{"private":true,"type":"module"}');
+  const peerTarballs = ['react', 'react-dom', 'scheduler'].map((name) => {
+    const result = JSON.parse(run('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', temp], join(repo, 'node_modules', name)));
+    return join(temp, result[0].filename);
+  });
+  run('npm', ['install', '--offline', '--ignore-scripts', '--omit=optional', '--no-audit', '--no-fund', tarball, ...peerTarballs], temp);
+  const sample = join(temp, 'sample.a3m');
+  writeFileSync(sample, '>first\nAAAAAA\n\0#3,3\t1,2\n>a\nACDEFG\n>b\nACggDEFG\n');
+  const inspect = JSON.parse(run(process.execPath, [join(temp, 'node_modules/seqloom/bin/seqloom.mjs'), 'inspect', sample, '--format', 'a3m', '--block', '1', '--json'], temp));
+  const inspectData = inspect.result ?? inspect;
+  if (inspectData.rowCount !== 2 || inspectData.chainMetadataStatus !== 'valid') throw new Error(`Unexpected CLI result: ${JSON.stringify(inspect)}`);
+  writeFileSync(join(temp, 'consumer.mjs'), `import {parseAlignment, columnStatistics} from 'seqloom';\nimport {readFileSync} from 'node:fs';\nconst m = parseAlignment(readFileSync(process.argv[2]), {format:'a3m', blockIndex:1, computeSha256:true});\nconsole.log(JSON.stringify({parsedSha256:m.source.parsedSha256,column:columnStatistics(m,3),residue:m.resolveColumnToResidue(1,3)}));\n`);
+  const sdk = JSON.parse(run(process.execPath, [join(temp, 'consumer.mjs'), sample], temp));
+  if (sdk.parsedSha256 !== inspectData.parsedSha256 || sdk.residue.value !== 5) throw new Error('SDK/CLI scientific identity or coordinates disagree');
+  writeFileSync(join(temp, 'consumer.ts'), `import { parseAlignment, type SourceMeta } from 'seqloom';\nconst m = parseAlignment('>a\\nAAAA', {format:'fasta'});\nconst s: SourceMeta = m.source; console.log(s.chainMetadataStatus);\n`);
+  run(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--skipLibCheck', join(temp, 'consumer.ts')], temp);
+  const workerPath = join(temp, 'node_modules/seqloom/dist/worker/entry.js');
+  if (!existsSync(workerPath)) throw new Error('Installed package is missing the Worker entry');
+  await esbuild.build({ entryPoints: [workerPath], bundle: true, platform: 'browser', format: 'esm', outfile: join(temp, 'worker.js') });
+  writeFileSync(join(temp, 'react-entry.js'), `import React from 'react'; import {createRoot} from 'react-dom/client'; import {createSeqLoomReactComponent} from 'seqloom/react'; export const Component = createSeqLoomReactComponent(React); export {createRoot, React};`);
+  await esbuild.build({ entryPoints: [join(temp, 'react-entry.js')], bundle: true, platform: 'browser', format: 'esm', outfile: join(temp, 'react-bundle.js') });
+  const rpc = [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'inspect_alignment', arguments: { path: sample, format: 'a3m', blockIndex: 1 } } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'resolve_coordinate', arguments: { path: sample, format: 'a3m', blockIndex: 1, row: 'r1', column: 3 } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'query_statistics', arguments: { path: sample, format: 'a3m', blockIndex: 1, columns: [3] } } },
+  ];
+  const mcp = spawn(process.execPath, [join(temp, 'node_modules/seqloom/bin/seqloom-mcp.mjs'), '--allow-read', temp, '--allow-write', temp], { cwd: temp, stdio: ['pipe', 'pipe', 'pipe'] });
+  let stdout = '', stderr = '';
+  mcp.stdout.on('data', (c) => { stdout += c; }); mcp.stderr.on('data', (c) => { stderr += c; });
+  mcp.stdin.end(rpc.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const exitCode = await new Promise((r, reject) => { mcp.once('error', reject); mcp.once('exit', r); });
+  if (exitCode !== 0) throw new Error(`Installed MCP failed: ${stderr}`);
+  const replies = stdout.trim().split('\n').map((line) => JSON.parse(line));
+  const data = (id) => replies.find((reply) => reply.id === id)?.result?.structuredContent;
+  if (data(2)?.parsedSha256 !== sdk.parsedSha256 || data(3)?.result?.value !== sdk.residue.value || JSON.stringify(data(4)?.columns?.[0]) !== JSON.stringify(sdk.column)) throw new Error('Installed MCP disagrees with SDK');
+  const chromePath = process.env.CHROME_PATH ?? (existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
+  const browser = chromePath ? await checkInstalledBrowser(temp, chromePath) : 'not run: set CHROME_PATH to a Chromium binary';
+  console.log(JSON.stringify({ tarball: packed[0].filename, cli: 'ok', nodeEsm: 'ok', declarations: 'ok', mcp: 'ok', reactBundle: 'ok', workerBundle: 'ok', browser, parsedSha256: sdk.parsedSha256 }, null, 2));
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+}

@@ -5,6 +5,7 @@ import {
   PARSED_IDENTITY_VERSION,
   chooseSlabShift,
   type Format,
+  type ChainMetadataStatus,
   type InsertionStore,
   type RowMeta,
 } from "../core/model.ts";
@@ -53,6 +54,7 @@ export class AlignmentBuilder {
   #blockIndex = 0;
   #chainLengths?: readonly number[];
   #chainCardinality?: readonly number[];
+  #chainMetadataStatus: ChainMetadataStatus = "absent";
   #blockCount?: number;
 
   constructor(format: Format, limits: ParseLimits, duplicatePolicy: DuplicateNamePolicy = "allow") {
@@ -77,6 +79,7 @@ export class AlignmentBuilder {
     blockIndex?: number;
     chainLengths?: readonly number[];
     chainCardinality?: readonly number[];
+    chainMetadataStatus?: ChainMetadataStatus;
     blockCount?: number;
   }): void {
     if (info.byteLength !== undefined) this.#byteLength = info.byteLength;
@@ -84,6 +87,7 @@ export class AlignmentBuilder {
     if (info.blockIndex !== undefined) this.#blockIndex = info.blockIndex;
     if (info.chainLengths !== undefined) this.#chainLengths = info.chainLengths;
     if (info.chainCardinality !== undefined) this.#chainCardinality = info.chainCardinality;
+    if (info.chainMetadataStatus !== undefined) this.#chainMetadataStatus = info.chainMetadataStatus;
     if (info.blockCount !== undefined) this.#blockCount = info.blockCount;
   }
 
@@ -281,6 +285,7 @@ export class AlignmentBuilder {
         byteLength: this.#byteLength,
         chainLengths: this.#chainLengths,
         chainCardinality: this.#chainCardinality,
+        chainMetadataStatus: this.#chainMetadataStatus,
         blockCount: this.#blockCount,
       },
       rowCount: this.#rowCount,

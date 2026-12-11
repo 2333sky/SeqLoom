@@ -32,6 +32,7 @@ export {
   chooseSlabShift,
   createEmptyInsertionStore,
   type CoordinateResult,
+  type ChainMetadataStatus,
   type Format,
   type InsertionRecord,
   type InsertionStore,

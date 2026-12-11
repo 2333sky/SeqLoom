@@ -14,6 +14,8 @@ export interface ParseLimits {
   readonly maxInsertions: number;
   /** Maximum total A3M insertion bytes (default: 256 MiB). */
   readonly maxInsertionBytes: number;
+  /** Maximum characters in one input line (default: 16 Mi characters). */
+  readonly maxLineLength: number;
 }
 
 export const DEFAULT_PARSE_LIMITS: ParseLimits = Object.freeze({
@@ -23,6 +25,7 @@ export const DEFAULT_PARSE_LIMITS: ParseLimits = Object.freeze({
   maxCells: 200_000_000,
   maxInsertions: 20_000_000,
   maxInsertionBytes: 256 * 1024 * 1024,
+  maxLineLength: 16 * 1024 * 1024,
 });
 
 export type DuplicateNamePolicy = "allow" | "reject";
@@ -53,6 +56,7 @@ export function resolveLimits(partial?: Partial<ParseLimits>): ParseLimits {
     maxCells: partial.maxCells ?? DEFAULT_PARSE_LIMITS.maxCells,
     maxInsertions: partial.maxInsertions ?? DEFAULT_PARSE_LIMITS.maxInsertions,
     maxInsertionBytes: partial.maxInsertionBytes ?? DEFAULT_PARSE_LIMITS.maxInsertionBytes,
+    maxLineLength: partial.maxLineLength ?? DEFAULT_PARSE_LIMITS.maxLineLength,
   };
   for (const [k, v] of Object.entries(merged)) {
     if (!Number.isSafeInteger(v) || v <= 0) {

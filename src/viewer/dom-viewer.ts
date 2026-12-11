@@ -1036,12 +1036,14 @@ export function createViewer(
     draggingMinimap = true;
     navMinimap(e);
   });
-  window.addEventListener("mousemove", (e) => {
+  const onWindowMove = (e: MouseEvent) => {
     if (draggingMinimap) navMinimap(e);
-  });
-  window.addEventListener("mouseup", () => {
+  };
+  const onWindowUp = () => {
     draggingMinimap = false;
-  });
+  };
+  window.addEventListener("mousemove", onWindowMove);
+  window.addEventListener("mouseup", onWindowUp);
 
   const unsub = controller.subscribe((ev) => {
     if (ev.type === "error") {
@@ -1110,8 +1112,8 @@ export function createViewer(
   if (options.source !== undefined) {
     void controller
       .load(options.source, { format: options.format ?? "auto" })
-      .then(() => {
-        if (options.tracks) {
+      .then((loadedModel) => {
+        if (options.tracks && controller.model === loadedModel && !controller.isLoading) {
           for (const t of options.tracks) disp({ type: "track.add", track: t });
         }
       })
@@ -1134,6 +1136,8 @@ export function createViewer(
       if (rafId !== 0) cancelAnimationFrame(rafId);
       rafId = 0;
       resizeObserver?.disconnect();
+      window.removeEventListener("mousemove", onWindowMove);
+      window.removeEventListener("mouseup", onWindowUp);
       unsub();
       matrixRenderer.dispose();
       minimapRenderer.dispose();
