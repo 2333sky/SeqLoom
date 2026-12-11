@@ -88,6 +88,23 @@ function renderVirtualSvgFrame(svgEl, model, proj, vp) {
 }
 
 async function runRealViewerRafBench(text, rows) {
+  const canvasProbes = [];
+  const probeCanvasEncoding = async (stage) => {
+    if (rows !== 5000) return;
+    const canvas = document.createElement("canvas"); canvas.width = 142; canvas.height = 68;
+    const context = canvas.getContext("2d");
+    if (context) { context.fillStyle = "#ff0000"; context.fillRect(0, 0, 1, 1); }
+    let pixel;
+    try { pixel = context ? Array.from(context.getImageData(0, 0, 1, 1).data) : null; }
+    catch (error) { pixel = String(error); }
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    let dataUrl;
+    try { dataUrl = canvas.toDataURL("image/png").slice(0, 24); }
+    catch (error) { dataUrl = String(error); }
+    canvasProbes.push({ stage, context: Boolean(context), pixel, blob: Boolean(blob), dataUrl });
+    canvas.width = canvas.height = 0;
+  };
+  await probeCanvasEncoding("before-viewer");
   const host = document.createElement("div");
   host.style.width = "1160px";
   host.style.height = "680px";
@@ -99,6 +116,7 @@ async function runRealViewerRafBench(text, rows) {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const firstPresentedFrameMs = performance.now() - tStart;
   const workerActive = viewer.controller.workerActive;
+  await probeCanvasEncoding("first-viewer");
 
   const secondHost = document.createElement("div");
   secondHost.style.width = "600px"; secondHost.style.height = "360px";
@@ -108,6 +126,7 @@ async function runRealViewerRafBench(text, rows) {
   await second.controller.load(text, { format: "a3m" });
   const secondLoadMs = performance.now() - multiStart;
   const independentModels = viewer.controller.model !== second.controller.model;
+  await probeCanvasEncoding("two-viewers");
   if (!workerActive || !second.controller.workerActive || !independentModels) {
     throw new Error("Both viewers must load independently with an active Worker");
   }
@@ -171,6 +190,7 @@ async function runRealViewerRafBench(text, rows) {
     longTasks: observer ? { count: longTasks.length, maxMs: Math.max(0, ...longTasks) } : null,
     peakJsHeapMiB: peakJsHeap === null ? null : Number((peakJsHeap / 1048576).toFixed(1)),
   };
+  await probeCanvasEncoding("after-interaction");
 
   // Run functional acceptance after timing, so export and decoding are not
   // counted as interaction frames. Exercise actual browser SVG-to-PNG paths.
@@ -208,7 +228,7 @@ async function runRealViewerRafBench(text, rows) {
         catch (probeError) { probeDataUrl = String(probeError); }
         throw new Error("PNG export at " + dpi + " DPI failed: " + String(error) +
           "; plain canvas " + probe.width + "x" + probe.height + " toBlob=" + Boolean(probeBlob) +
-          " toDataURL=" + probeDataUrl);
+          " toDataURL=" + probeDataUrl + "; probes=" + JSON.stringify(canvasProbes));
       }
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -240,7 +260,7 @@ async function runRealViewerRafBench(text, rows) {
       } finally { URL.revokeObjectURL(url); }
       png.push({ dpi, width, pixelsPerMeter, transparent: true });
     }
-    res.functionalAcceptance = { a3mInsertionResidue: selection.residuePosition, svgRows: 2, svgColumns: 6, vectorLogo: true, png };
+    res.functionalAcceptance = { a3mInsertionResidue: selection.residuePosition, svgRows: 2, svgColumns: 6, vectorLogo: true, png, canvasProbes };
   }
 
   second.dispose(); secondHost.remove();
