@@ -324,7 +324,7 @@ SeqLoom is an independent Alpha-stage project evolving from Pi-MSA Studio.
 | Implemented foundation | Remaining stabilization |
 | --- | --- |
 | Four parsers, typed alignment model, buffer ownership and identity-aware coordinates | Biological validation of chain metadata and broader real-data regression |
-| Worker-backed Canvas Viewer, standalone Studio and SDK | WKWebView and physical-device benchmarks, full memory accounting and cross-host regression |
+| Worker-backed Canvas Viewer, standalone Studio and SDK | Verified Safari/WKWebView and physical-device benchmarks, full memory accounting and cross-host regression |
 | Vector SVG and high-resolution PNG export | Legacy Studio feature and real-data figure regression |
 | Stateless CLI, bounded MCP stdio and independent installation checks | Shared-directory OS isolation, target-browser acceptance and remaining release gates |
 

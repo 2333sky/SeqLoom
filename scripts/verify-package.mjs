@@ -121,8 +121,11 @@ async function checkInstalledBrowser(temp, chromePath) {
     if (!result || result.error) throw Error(`Installed browser checks failed: ${result?.error ?? 'timeout'}`);
     return result;
   } finally {
-    const exited = new Promise((resolve) => { if (chrome.exitCode !== null) resolve(); else chrome.once('exit', resolve); });
-    chrome.kill('SIGKILL'); await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
+    const exited = new Promise((resolve) => { if (!chrome.pid || chrome.exitCode !== null || chrome.signalCode !== null) resolve(); else chrome.once('exit', resolve); });
+    // Let Chromium shut down its child processes before removing their profile.
+    chrome.kill('SIGTERM');
+    const graceful = await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 3000))]);
+    if (!graceful) { chrome.kill('SIGKILL'); await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]); }
     server.close();
   }
 }
@@ -171,5 +174,5 @@ try {
   const browser = chromePath ? await checkInstalledBrowser(temp, chromePath) : 'not run: set CHROME_PATH to a Chromium binary';
   console.log(JSON.stringify({ tarball: packed[0].filename, cli: 'ok', nodeEsm: 'ok', declarations: 'ok', mcp: 'ok', reactBundle: 'ok', workerBundle: 'ok', browser, parsedSha256: sdk.parsedSha256 }, null, 2));
 } finally {
-  rmSync(temp, { recursive: true, force: true });
+  rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }

@@ -55,11 +55,19 @@ jobs:
           cache: "npm"
       - run: npm ci
       - run: sudo safaridriver --enable
+      # This hosted virtual Mac may not support GPU-backed canvas readback.
+      # Attempt a software-canvas preference override; the benchmark still
+      # requires real canvas pixels and records this non-default configuration.
+      - name: Attempt Safari virtual-canvas workaround
+        run: |
+          defaults write com.apple.Safari WebKitDebugUseGPUProcessForCanvasRenderingEnabled -bool false
+          defaults write com.apple.Safari WebKitUseGPUProcessForCanvasRenderingEnabled -bool false
       - run: mkdir -p benchmark-results
       - run: npm run bench:safari
         env:
           SEQLOOM_BENCH_DURATION_MS: "10000"
           SEQLOOM_BENCH_OUTPUT: benchmark-results/safari.json
+          SEQLOOM_BENCH_GRAPHICS_CONFIG: "Safari GPU-process canvas defaults override attempted"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

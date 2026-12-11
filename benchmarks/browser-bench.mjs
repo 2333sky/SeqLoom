@@ -89,22 +89,45 @@ function renderVirtualSvgFrame(svgEl, model, proj, vp) {
 
 async function runRealViewerRafBench(text, rows) {
   const canvasProbes = [];
-  const probeCanvasEncoding = async (stage) => {
+  const probeCanvasEncoding = async (stage, variant = "detached") => {
     if (rows !== 5000) return;
-    const canvas = document.createElement("canvas"); canvas.width = 142; canvas.height = 68;
-    const context = canvas.getContext("2d");
+    if (variant.startsWith("offscreen") && typeof OffscreenCanvas === "undefined") {
+      canvasProbes.push({ stage, variant, available: false });
+      return;
+    }
+    const offscreen = variant.startsWith("offscreen");
+    const attached = variant === "attached";
+    const canvas = offscreen ? new OffscreenCanvas(142, 68) : document.createElement("canvas");
+    canvas.width = 142; canvas.height = 68;
+    if (attached) {
+      canvas.style.cssText = "position:fixed;left:0;top:0;z-index:9999";
+      document.body.appendChild(canvas);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    }
+    const context = canvas.getContext("2d", variant.includes("read-often") ? { willReadFrequently: true } : undefined);
     if (context) { context.fillStyle = "#ff0000"; context.fillRect(0, 0, 1, 1); }
     let pixel;
     try { pixel = context ? Array.from(context.getImageData(0, 0, 1, 1).data) : null; }
     catch (error) { pixel = String(error); }
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    let blob;
+    try { blob = offscreen ? await canvas.convertToBlob({type:"image/png"}) : await new Promise((resolve) => canvas.toBlob(resolve, "image/png")); }
+    catch (error) { blob = String(error); }
     let dataUrl;
-    try { dataUrl = canvas.toDataURL("image/png").slice(0, 24); }
+    try { dataUrl = offscreen ? null : canvas.toDataURL("image/png").slice(0, 24); }
     catch (error) { dataUrl = String(error); }
-    canvasProbes.push({ stage, context: Boolean(context), pixel, blob: Boolean(blob), dataUrl });
+    canvasProbes.push({ stage, variant, context: Boolean(context), pixel, blob: blob instanceof Blob ? blob.size : blob || null, dataUrl });
     canvas.width = canvas.height = 0;
+    if (attached) canvas.remove();
   };
-  await probeCanvasEncoding("before-viewer");
+  if (rows === 5000) {
+    for (const variant of ["detached", "read-often", "attached", "offscreen", "offscreen-read-often"]) {
+      await probeCanvasEncoding("before-viewer", variant);
+    }
+    const isRed = (probe) => Array.isArray(probe.pixel) && probe.pixel.join(",") === "255,0,0,255";
+    if (!canvasProbes.some((probe) => ["detached", "attached"].includes(probe.variant) && isRed(probe))) {
+      throw new Error("Default canvas pixel readback unavailable before viewer initialization; probes=" + JSON.stringify(canvasProbes));
+    }
+  }
   const host = document.createElement("div");
   host.style.width = "1160px";
   host.style.height = "680px";
@@ -116,6 +139,19 @@ async function runRealViewerRafBench(text, rows) {
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const firstPresentedFrameMs = performance.now() - tStart;
   const workerActive = viewer.controller.workerActive;
+  // RAF alone does not prove the matrix was painted. Require actual, varied
+  // pixels from the mounted Viewer before accepting performance measurements.
+  const matrix = viewer.root.querySelector(".sl-stage canvas");
+  let colors;
+  try {
+    const ctx = matrix.getContext("2d");
+    const data = ctx.getImageData(0, 0, Math.min(100, matrix.width), Math.min(100, matrix.height)).data;
+    colors = new Set();
+    for (let i = 0; i < data.length && colors.size < 2; i += 4) colors.add(data[i] + "," + data[i+1] + "," + data[i+2] + "," + data[i+3]);
+  } catch (error) {
+    throw new Error("Viewer canvas pixel readback failed: " + String(error) + "; probes=" + JSON.stringify(canvasProbes));
+  }
+  if (colors.size < 2) throw new Error("Viewer canvas did not contain the expected painted matrix");
   await probeCanvasEncoding("first-viewer");
 
   const secondHost = document.createElement("div");
@@ -180,6 +216,7 @@ async function runRealViewerRafBench(text, rows) {
   const elapsed = rafDeltas.reduce((a, b) => a + b, 0);
   const res = {
     workerActive,
+    renderedCanvasVerified: true,
     firstPresentedFrameMs: Number(firstPresentedFrameMs.toFixed(1)),
     secondLoadMs: Number(secondLoadMs.toFixed(1)), independentModels,
     durationMs: Number(elapsed.toFixed(1)), frameIntervals: rafDeltas.length,
@@ -585,6 +622,7 @@ async function runBrowserBenchmark() {
       result.collector = {
         platform: process.platform, kernel: release(), cpuModel: cpus()[0]?.model ?? null,
         logicalCpus: cpus().length, totalMemoryMiB: Math.round(totalmem() / 1048576), node: process.version,
+        graphicsConfig: process.env.SEQLOOM_BENCH_GRAPHICS_CONFIG ?? "browser default",
       };
     }
     if (process.env.SEQLOOM_BENCH_OUTPUT) writeFileSync(resolve(process.env.SEQLOOM_BENCH_OUTPUT), JSON.stringify(results, null, 2) + "\n");
