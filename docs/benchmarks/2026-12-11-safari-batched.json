@@ -1,0 +1,276 @@
+[
+  {
+    "totalInsertions": 1000,
+    "syncSummaryMs": 90,
+    "syncParseMs": 659,
+    "drawMicrobench": {
+      "softwareGlyphValidation": [
+        {
+          "batched": true,
+          "meanDifference": 0.008034722222222223,
+          "palette": "clustal",
+          "changedFraction": 0
+        },
+        {
+          "batched": true,
+          "meanDifference": 0.00759375,
+          "palette": "identity",
+          "changedFraction": 0
+        }
+      ],
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 1,
+        "p95DrawMs": 1
+      },
+      "canvasLod1HtmlAtlas_14x18_dpr2": {
+        "medianDrawMs": 26,
+        "p95DrawMs": 61
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 42,
+        "p95DrawMs": 59
+      },
+      "drawSpeedupCanvasVsSvg": 3.5,
+      "canvasLod1WithoutGlyphs_14x18_dpr2": {
+        "medianDrawMs": 2,
+        "p95DrawMs": 13
+      },
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 12,
+        "p95DrawMs": 38
+      }
+    },
+    "environment": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "platform": "MacIntel",
+      "viewport": [
+        1280,
+        748
+      ],
+      "hardwareConcurrency": 4
+    },
+    "dataset": "5000x2000",
+    "jsHeapMiB": null,
+    "slabs": 5,
+    "realViewerWorkerE2E": {
+      "renderedCanvasVerified": true,
+      "longTasks": null,
+      "frameIntervals": 521,
+      "workerActive": true,
+      "functionalAcceptance": {
+        "a3mInsertionResidue": 85,
+        "canvasProbes": [
+          {
+            "pixel": "InvalidStateError: The object is in an invalid state.",
+            "variant": "detached",
+            "stage": "before-viewer",
+            "blob": null,
+            "context": true,
+            "dataUrl": "data:,"
+          },
+          {
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "variant": "read-often",
+            "stage": "before-viewer",
+            "blob": 344,
+            "context": true,
+            "dataUrl": "data:image/png;base64,iV"
+          },
+          {
+            "pixel": "InvalidStateError: The object is in an invalid state.",
+            "variant": "attached",
+            "stage": "before-viewer",
+            "blob": null,
+            "context": true,
+            "dataUrl": "data:,"
+          },
+          {
+            "pixel": "InvalidStateError: The object is in an invalid state.",
+            "variant": "offscreen",
+            "stage": "before-viewer",
+            "blob": "EncodingError: The encoding operation (either encoded or decoding) failed.",
+            "context": true,
+            "dataUrl": null
+          },
+          {
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "variant": "offscreen-read-often",
+            "stage": "before-viewer",
+            "blob": 344,
+            "context": true,
+            "dataUrl": null
+          },
+          {
+            "pixel": "InvalidStateError: The object is in an invalid state.",
+            "variant": "detached",
+            "stage": "first-viewer",
+            "blob": null,
+            "context": true,
+            "dataUrl": "data:,"
+          },
+          {
+            "pixel": "InvalidStateError: The object is in an invalid state.",
+            "variant": "detached",
+            "stage": "two-viewers",
+            "blob": null,
+            "context": true,
+            "dataUrl": "data:,"
+          },
+          {
+            "pixel": "InvalidStateError: The object is in an invalid state.",
+            "variant": "detached",
+            "stage": "after-interaction",
+            "blob": null,
+            "context": true,
+            "dataUrl": "data:,"
+          }
+        ],
+        "svgColumns": 6,
+        "svgRows": 2,
+        "png": [
+          {
+            "pixelsPerMeter": 11811,
+            "dpi": 300,
+            "width": 142,
+            "transparent": true
+          },
+          {
+            "pixelsPerMeter": 23622,
+            "dpi": 600,
+            "width": 283,
+            "transparent": true
+          },
+          {
+            "pixelsPerMeter": 47244,
+            "dpi": 1200,
+            "width": 567,
+            "transparent": true
+          }
+        ],
+        "vectorLogo": true
+      },
+      "rafIntervalP95Ms": 29,
+      "rafIntervalMedianMs": 18,
+      "selectionToNextFrameP95Ms": 29,
+      "independentModels": true,
+      "canvasReadbackHint": true,
+      "firstPresentedFrameMs": 1853,
+      "secondLoadMs": 875,
+      "durationMs": 10009,
+      "peakJsHeapMiB": null,
+      "meanFps": 52.1
+    },
+    "browserProcessTreeMemory": null,
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M1 (Virtual)",
+      "logicalCpus": 3,
+      "totalMemoryMiB": 7168,
+      "node": "v22.23.5",
+      "graphicsConfig": "browser default"
+    }
+  },
+  {
+    "totalInsertions": 2000,
+    "syncSummaryMs": 95,
+    "syncParseMs": 1050,
+    "drawMicrobench": {
+      "softwareGlyphValidation": [
+        {
+          "batched": true,
+          "meanDifference": 0.008034722222222223,
+          "palette": "clustal",
+          "changedFraction": 0
+        },
+        {
+          "batched": true,
+          "meanDifference": 0.00759375,
+          "palette": "identity",
+          "changedFraction": 0
+        }
+      ],
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 2,
+        "p95DrawMs": 3
+      },
+      "canvasLod1HtmlAtlas_14x18_dpr2": {
+        "medianDrawMs": 33,
+        "p95DrawMs": 60
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 47,
+        "p95DrawMs": 64
+      },
+      "drawSpeedupCanvasVsSvg": 3.9,
+      "canvasLod1WithoutGlyphs_14x18_dpr2": {
+        "medianDrawMs": 2,
+        "p95DrawMs": 26
+      },
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 12,
+        "p95DrawMs": 38
+      }
+    },
+    "environment": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "platform": "MacIntel",
+      "viewport": [
+        1280,
+        748
+      ],
+      "hardwareConcurrency": 4
+    },
+    "dataset": "10000x2000",
+    "jsHeapMiB": null,
+    "slabs": 10,
+    "realViewerWorkerE2E": {
+      "renderedCanvasVerified": true,
+      "longTasks": null,
+      "frameIntervals": 579,
+      "workerActive": true,
+      "rafIntervalP95Ms": 25,
+      "rafIntervalMedianMs": 17,
+      "selectionToNextFrameP95Ms": 15,
+      "independentModels": true,
+      "canvasReadbackHint": true,
+      "firstPresentedFrameMs": 1969,
+      "secondLoadMs": 1707,
+      "durationMs": 10009,
+      "peakJsHeapMiB": null,
+      "meanFps": 57.8
+    },
+    "browserProcessTreeMemory": null,
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M1 (Virtual)",
+      "logicalCpus": 3,
+      "totalMemoryMiB": 7168,
+      "node": "v22.23.5",
+      "graphicsConfig": "browser default"
+    }
+  }
+]

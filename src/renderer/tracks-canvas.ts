@@ -2,7 +2,7 @@ import { LOG2_20 } from "../core/alphabet.ts";
 import type { AlignmentModel } from "../core/model.ts";
 import { logoLetterColor, type PaletteName } from "../core/palettes.ts";
 import type { Projection } from "../core/projection.ts";
-import { columnStatistics, type LogoHeightMode } from "../core/statistics.ts";
+import { columnStatistics, type ColumnStatistics, type LogoHeightMode } from "../core/statistics.ts";
 import { contiguousScalarRuns, projectTrack, type TrackSpec } from "../core/tracks.ts";
 import { LOGO_GLYPH_PATHS } from "../export/logo-paths.ts";
 import type { CompactColumnSummary } from "../worker/protocol.ts";
@@ -58,6 +58,26 @@ function fillPill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
  */
 export class TracksCanvasRenderer {
   #path2dCache: Map<string, Path2D> | null = null;
+  #logoModel: AlignmentModel | null = null;
+  #logoMode: LogoHeightMode | null = null;
+  readonly #logoCache = new Map<number, ColumnStatistics>();
+
+  #logoStatistics(model: AlignmentModel, column: number, mode: LogoHeightMode): ColumnStatistics {
+    if (this.#logoModel !== model || this.#logoMode !== mode) {
+      this.#logoCache.clear();
+      this.#logoModel = model;
+      this.#logoMode = mode;
+    }
+    let stats = this.#logoCache.get(column);
+    if (stats) {
+      this.#logoCache.delete(column);
+    } else {
+      stats = columnStatistics(model, column, { logoMode: mode });
+    }
+    this.#logoCache.set(column, stats);
+    if (this.#logoCache.size > 256) this.#logoCache.delete(this.#logoCache.keys().next().value!);
+    return stats;
+  }
 
   #getLogoPath2D(residue: string): Path2D | null {
     if (typeof Path2D === "undefined") return null;
@@ -70,6 +90,11 @@ export class TracksCanvasRenderer {
 
   render(ctx: CanvasRenderingContext2D, opts: TracksRenderOptions): number {
     const { viewport, model, projection, bands, summary } = opts;
+    if (this.#logoModel && this.#logoModel !== model) {
+      this.#logoCache.clear();
+      this.#logoModel = null;
+      this.#logoMode = null;
+    }
     const dpr = viewport.dpr;
     const vw = viewport.viewportWidth;
     const totalH = bands.reduce((acc, b) => acc + b.height, 0);
@@ -120,7 +145,7 @@ export class TracksCanvasRenderer {
       if (band.kind === "logo") {
         const usableH = h - 10;
         for (let vc = colStart; vc < colEnd; vc++) {
-          const stats = columnStatistics(model, projection.visibleCols[vc], { logoMode });
+          const stats = this.#logoStatistics(model, projection.visibleCols[vc], logoMode);
           if (stats.logo.length === 0) continue;
           const x = viewport.colToViewportX(vc);
           let stackBottom = y + h - 5;
@@ -300,5 +325,12 @@ export class TracksCanvasRenderer {
     }
 
     return drawCalls;
+  }
+
+  dispose(): void {
+    this.#logoCache.clear();
+    this.#logoModel = null;
+    this.#logoMode = null;
+    this.#path2dCache = null;
   }
 }

@@ -118,10 +118,13 @@ export class MatrixCanvasRenderer {
       this.#colStatsModel = model;
     }
     let stats = this.#colStatsCache.get(origCol);
-    if (!stats) {
+    if (stats) {
+      this.#colStatsCache.delete(origCol);
+    } else {
       stats = columnStatistics(model, origCol);
-      this.#colStatsCache.set(origCol, stats);
     }
+    this.#colStatsCache.set(origCol, stats);
+    if (this.#colStatsCache.size > 256) this.#colStatsCache.delete(this.#colStatsCache.keys().next().value!);
     return stats;
   }
 
@@ -200,6 +203,10 @@ export class MatrixCanvasRenderer {
   render(ctx: Canvas2DContextLike, opts: MatrixRenderOptions): RenderFrameMetrics {
     const t0 = performance.now();
     const { viewport, model, projection, palette, referenceRow, summary } = opts;
+    if (this.#colStatsModel && this.#colStatsModel !== model) {
+      this.#colStatsCache.clear();
+      this.#colStatsModel = null;
+    }
     const dpr = viewport.dpr;
     const vw = viewport.viewportWidth;
     const vh = viewport.viewportHeight;

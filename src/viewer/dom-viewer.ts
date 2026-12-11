@@ -1140,6 +1140,8 @@ export function createViewer(
       errorBanner.textContent = `[${ev.code}] ${ev.message}`;
       errorBanner.hidden = false;
     } else if (ev.type === "model.ready") {
+      // Drop any old model retained by logo statistics even when tracks are hidden.
+      tracksRenderer.dispose();
       errorBanner.hidden = true;
       statsBadge.textContent = `${ev.format.toUpperCase()} (${ev.rowCount} × ${ev.width})`;
       const compact = ev.width <= 48 && ev.rowCount <= 32;
@@ -1246,6 +1248,7 @@ export function createViewer(
       unsub();
       matrixRenderer.dispose();
       minimapRenderer.dispose();
+      tracksRenderer.dispose();
       controller.dispose();
       if (workerBlobUrl) {
         URL.revokeObjectURL(workerBlobUrl);
