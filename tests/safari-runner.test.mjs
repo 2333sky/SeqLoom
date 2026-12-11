@@ -12,12 +12,14 @@ test("Safari benchmark runner drives a W3C WebDriver session and returns its res
   writeFileSync(driver, `#!/usr/bin/env node
 import {createServer} from 'node:http'; import {appendFileSync} from 'node:fs';
 const port=Number(process.argv[process.argv.indexOf('--port')+1]);
+let shouldFail = false;
 createServer((req,res) => { let text=''; req.on('data',chunk=>text+=chunk); req.on('end',()=>{
   appendFileSync(${JSON.stringify(log)},JSON.stringify({method:req.method,path:req.url,body:text?JSON.parse(text):null})+'\\n');
   let value={};
   if(req.url==='/status') value={ready:true};
   else if(req.url==='/session' && req.method==='POST') value={sessionId:'sample',capabilities:{browserName:'safari'}};
-  else if(req.url.endsWith('/execute/async')) value={ok:true,result:[{dataset:'sample'}]};
+  else if(req.url.endsWith('/url')) shouldFail=JSON.parse(text).url.endsWith('/failure');
+  else if(req.url.endsWith('/execute/async')) value=shouldFail?{ok:false,error:'captured browser diagnostic'}:{ok:true,result:[{dataset:'sample'}]};
   res.writeHead(200,{'content-type':'application/json'}); res.end(JSON.stringify({value}));
 }); }).listen(port,'127.0.0.1');
 `);
@@ -30,5 +32,6 @@ createServer((req,res) => { let text=''; req.on('data',chunk=>text+=chunk); req.
     assert.equal(requests.find((r) => r.path === "/session/sample/timeouts").body.script, 240_000);
     assert.ok(requests.some((r) => r.path === "/session/sample/execute/async" && r.body.script.includes("__runBench")));
     assert.ok(requests.some((r) => r.method === "DELETE" && r.path === "/session/sample"));
+    await assert.rejects(runWebDriverBenchmark("http://127.0.0.1:12345/failure", driver), /captured browser diagnostic/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

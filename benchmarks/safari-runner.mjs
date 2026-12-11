@@ -48,7 +48,7 @@ export async function runWebDriverBenchmark(url, driverPath) {
     await request("POST", `${prefix}/window/rect`, { width: 1280, height: 800 });
     await request("POST", `${prefix}/url`, { url });
     const response = await request("POST", `${prefix}/execute/async`, {
-      script: `const done = arguments[arguments.length - 1]; Promise.resolve().then(() => window.__runBench()).then(result => done({ok:true,result}), error => done({ok:false,error:String(error && (error.stack || error))}));`,
+      script: `const done = arguments[arguments.length - 1]; Promise.resolve().then(() => window.__runBench()).then(result => done({ok:true,result}), error => done({ok:false,error:String(error) + (error && error.stack ? "\\n" + error.stack : "")}));`,
       args: [],
     });
     if (!response?.ok || !Array.isArray(response.result)) throw new Error(`Safari benchmark failed: ${response?.error ?? JSON.stringify(response)}`);

@@ -191,7 +191,25 @@ async function runRealViewerRafBench(text, rows) {
     }
     const png = [];
     for (const dpi of [300, 600, 1200]) {
-      const blob = await viewer.exportPngBlob(dpi, figure);
+      let blob;
+      try {
+        blob = await viewer.exportPngBlob(dpi, figure);
+      } catch (error) {
+        // Distinguish export failure from an environment that cannot encode even
+        // a same-size plain canvas (for example, a browser resource limit).
+        const probe = document.createElement("canvas");
+        probe.width = Math.round(12 / 25.4 * dpi);
+        probe.height = Math.max(1, Math.round(svg.heightPx / svg.widthPx * probe.width));
+        const probeContext = probe.getContext("2d");
+        if (probeContext) probeContext.fillRect(0, 0, 1, 1);
+        const probeBlob = await new Promise((resolve) => probe.toBlob(resolve, "image/png"));
+        let probeDataUrl;
+        try { probeDataUrl = probe.toDataURL("image/png").slice(0, 24); }
+        catch (probeError) { probeDataUrl = String(probeError); }
+        throw new Error("PNG export at " + dpi + " DPI failed: " + String(error) +
+          "; plain canvas " + probe.width + "x" + probe.height + " toBlob=" + Boolean(probeBlob) +
+          " toDataURL=" + probeDataUrl);
+      }
       const bytes = new Uint8Array(await blob.arrayBuffer());
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       if (bytes.length < 33 || ![137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => bytes[i] === value)) {
