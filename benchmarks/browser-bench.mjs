@@ -6,7 +6,7 @@
  */
 import { createServer } from "node:http";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, release, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import * as esbuild from "esbuild";
@@ -89,6 +89,7 @@ function renderVirtualSvgFrame(svgEl, model, proj, vp) {
 }
 
 async function runRealViewerRafBench(text, rows) {
+  const phase = (name) => fetch("/__bench_phase?dataset=" + rows + "x2000&phase=" + name, {cache:"no-store"});
   const canvasProbes = [];
   const probeCanvasEncoding = async (stage, variant = "detached") => {
     if (variant.startsWith("offscreen") && typeof OffscreenCanvas === "undefined") {
@@ -133,6 +134,8 @@ async function runRealViewerRafBench(text, rows) {
   host.style.height = "680px";
   document.body.appendChild(host);
 
+  await phase("before-first-viewer");
+  await phase("loading-first-viewer");
   const tStart = performance.now();
   const viewer = createViewer(host, { presentation: "studio", theme: "light" });
   await viewer.controller.load(text, { format: "a3m" });
@@ -164,11 +167,13 @@ async function runRealViewerRafBench(text, rows) {
     throw new Error("Viewer canvas did not contain expected colored tiles and glyphs");
   }
   await probeCanvasEncoding("first-viewer");
+  await phase("one-viewer-loaded");
 
   const secondHost = document.createElement("div");
   secondHost.style.width = "600px"; secondHost.style.height = "360px";
   document.body.appendChild(secondHost);
   const second = createViewer(secondHost, { presentation: "embedded", theme: "light" });
+  await phase("loading-second-viewer");
   const multiStart = performance.now();
   await second.controller.load(text, { format: "a3m" });
   const secondLoadMs = performance.now() - multiStart;
@@ -183,6 +188,7 @@ async function runRealViewerRafBench(text, rows) {
   }
 
   const longTasks = [];
+  await phase("two-viewers-interacting");
   let observer = null;
   if (typeof PerformanceObserver !== "undefined" && PerformanceObserver.supportedEntryTypes?.includes("longtask")) {
     observer = new PerformanceObserver((list) => longTasks.push(...list.getEntries().map((e) => e.duration)));
@@ -249,6 +255,11 @@ async function runRealViewerRafBench(text, rows) {
     if (selection?.symbol !== "A" || selection.residuePosition !== 85) {
       throw new Error("Browser selection did not preserve A3M insertion coordinates");
     }
+    const selectedFigure = { ...viewer.controller.selectionFigureOptions(), layout: { widthMm: 12 } };
+    const selectedSvg = viewer.exportSvg(selectedFigure);
+    if (selectedSvg.metadata.renderedRows !== 1 || selectedSvg.metadata.renderedColumns !== 1) throw new Error("Selected cell SVG export used the wrong range");
+    const selectedPng = new Uint8Array(await (await viewer.exportPngBlob(300, selectedFigure)).arrayBuffer());
+    if (selectedPng.length < 33 || new DataView(selectedPng.buffer, selectedPng.byteOffset, selectedPng.byteLength).getUint32(16) !== Math.round(12 / 25.4 * 300)) throw new Error("Selected cell PNG export has wrong dimensions");
     const figure = {
       rows: { mode: "ids", ids: ["r0", "r1"] },
       columns: { mode: "ranges", ranges: [[1, 3], [8, 10]] },
@@ -315,6 +326,7 @@ async function runRealViewerRafBench(text, rows) {
   second.dispose(); secondHost.remove();
   viewer.dispose();
   host.remove();
+  await phase("after-disposal");
   return res;
 }
 
@@ -470,17 +482,52 @@ async function runDataset(rows, width) {
   };
 }
 
+async function runRealProteinFixture() {
+  const dataset = "pfam-pf02294-stockholm";
+  await fetch("/__bench_phase?dataset=" + dataset, { cache: "no-store" });
+  const text = await (await fetch("/__fixture/pfam", {cache:"no-store"})).text();
+  const host = document.createElement("div");
+  host.style.width = "1160px"; host.style.height = "680px";
+  document.body.appendChild(host);
+  const viewer = createViewer(host, { presentation:"studio", theme:"light" });
+  try {
+    const start = performance.now();
+    await viewer.controller.load(text, {format:"stockholm"});
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const firstPresentedFrameMs = performance.now() - start;
+    const model = viewer.controller.model;
+    if (!viewer.controller.workerActive || !model.embeddedTracks.some((t) => t.id === "stockholm:SS_cons")) throw new Error("Pfam fixture did not load with Worker and SS_cons");
+    const intervals = [];
+    await new Promise((resolve) => {
+      let previous = null, first = null, n = 0;
+      const frame = (now) => {
+        if (first === null) first = now;
+        if (previous !== null) intervals.push(now - previous);
+        previous = now;
+        const vp = viewer.controller.viewport;
+        viewer.dispatch({type:"setScroll", x:(n * 173) % Math.max(1,vp.maxScrollX), y:(n * 211) % Math.max(1,vp.maxScrollY)});
+        n++;
+        if (now - first < window.__SEQLOOM_BENCH_DURATION_MS__) requestAnimationFrame(frame); else resolve();
+      };
+      requestAnimationFrame(frame);
+    });
+    intervals.sort((a,b) => a-b);
+    return {dataset, provenance:"Biopython Tests/Stockholm/pfam2.seed.txt; Pfam PF02294; see tests/fixtures/README.md", rows:model.rowCount, width:model.width, embeddedTracks:model.embeddedTracks.length, workerActive:true, firstPresentedFrameMs:Number(firstPresentedFrameMs.toFixed(1)), rafIntervalP95Ms:Number(percentile(intervals,95).toFixed(2)), frameIntervals:intervals.length};
+  } finally { viewer.dispose(); host.remove(); await fetch("/__bench_phase?dataset=", {cache:"no-store"}); }
+}
+
 window.__runBench = async () => {
   const results = [];
   results.push(await runDataset(5000, 2000));
   results.push(await runDataset(10000, 2000));
+  results.push(await runRealProteinFixture());
   return results;
 };
 `;
 
 /** Sample Linux browser + child RSS, including renderers that host Web Workers.
  * RSS is summed across processes and may count shared pages more than once. */
-function sampleProcessTree(rootPid) {
+function sampleProcessTree(rootPid, includePss = false) {
   if (process.platform !== "linux" || !rootPid) return null;
   const output = spawnSync("ps", ["-e", "-o", "pid=,ppid=,rss="], { encoding: "utf8" });
   if (output.status !== 0) return null;
@@ -495,7 +542,17 @@ function sampleProcessTree(rootPid) {
   }
   const included = processes.filter(([pid]) => descendants.has(pid));
   if (!included.some(([pid]) => pid === rootPid)) return null;
-  return { rssKiB: included.reduce((sum, [, , rss]) => sum + rss, 0), processes: included.length };
+  let pssKiB = null;
+  if (includePss) {
+    try {
+      pssKiB = included.reduce((sum, [pid]) => {
+        const match = /^Pss:\s+(\d+)\s+kB$/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"));
+        if (!match) throw new Error("PSS unavailable");
+        return sum + Number(match[1]);
+      }, 0);
+    } catch { pssKiB = null; }
+  }
+  return { rssKiB: included.reduce((sum, [, , rss]) => sum + rss, 0), pssKiB, processes: included.length };
 }
 
 async function runChromiumBenchmark(url, onSpawn) {
@@ -631,7 +688,9 @@ async function runBrowserBenchmark() {
   const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};window.__SEQLOOM_BENCH_DURATION_MS__=${BENCH_DURATION_MS};</script><script>${jsBundle}</script></body></html>`;
 
   let activeDataset = "";
+  let activePhase = "";
   const memorySamples = new Map();
+  const phaseSamples = new Map();
   let chrome;
   const sample = () => {
     if (!activeDataset) return;
@@ -643,11 +702,30 @@ async function runBrowserBenchmark() {
       processes: Math.max(previous.processes, current.processes),
       samples: previous.samples + 1,
     });
+    if (activePhase) {
+      const key = activeDataset + "/" + activePhase;
+      const phase = phaseSamples.get(key) ?? { peakRssKiB: 0, samples: 0 };
+      phase.peakRssKiB = Math.max(phase.peakRssKiB, current.rssKiB);
+      phase.samples++;
+      phaseSamples.set(key, phase);
+    }
   };
   const server = createServer((req, res) => {
+    if (req.url === "/__fixture/pfam") {
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      res.end(readFileSync(resolve(ROOT, "tests/fixtures/biopython/pfam2.seed.txt")));
+      return;
+    }
     if (req.url?.startsWith("/__bench_phase?")) {
-      activeDataset = new URL(req.url, "http://localhost").searchParams.get("dataset") ?? "";
+      const params = new URL(req.url, "http://localhost").searchParams;
+      activeDataset = params.get("dataset") ?? "";
+      activePhase = params.get("phase") ?? "";
       sample();
+      if (activeDataset && activePhase) {
+        const snapshot = sampleProcessTree(chrome?.pid, true);
+        const phase = phaseSamples.get(activeDataset + "/" + activePhase);
+        if (phase && snapshot) { phase.startRssKiB = snapshot.rssKiB; phase.startPssKiB = snapshot.pssKiB; }
+      }
       res.writeHead(204); res.end(); return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -668,6 +746,9 @@ async function runBrowserBenchmark() {
         peakSummedRssMiB: Number((peak.rssKiB / 1024).toFixed(1)),
         maxProcesses: peak.processes, samples: peak.samples, intervalMs: 250,
       } : null;
+      result.browserProcessTreeMemoryPhases = Object.fromEntries(
+        [...phaseSamples].filter(([key]) => key.startsWith(result.dataset + "/")).map(([key, value]) => [key.slice(result.dataset.length + 1), value]),
+      );
       result.collector = {
         platform: process.platform, kernel: release(), cpuModel: cpus()[0]?.model ?? null,
         logicalCpus: cpus().length, totalMemoryMiB: Math.round(totalmem() / 1048576), node: process.version,

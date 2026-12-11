@@ -1,0 +1,14 @@
+# Browser memory phase profile
+
+Run on 2026-12-11 in a Linux container on AMD EPYC 9V74, Node 24.24.0, headless Chromium 158.0.8127.0, 1280×800 viewport and device pixel ratio 1. Command: `CHROME_PATH=<chromium> SEQLOOM_BENCH_DURATION_MS=10000 SEQLOOM_BENCH_OUTPUT=docs/benchmarks/2026-12-11-phase-profile.json npm run bench:browser`. The JSON contains full configuration, measurements and fixture provenance.
+
+This is one exploratory run, not a representative-device acceptance test. The A3M stress inputs are synthetic. The one-viewer and post-disposal values are phase-start snapshots, not stable plateaus; the immediate disposal snapshot does not force garbage collection. Measurements include the browser and child processes, not the server. RSS sums may double-count shared pages; PSS distributes shared pages across all processes and is collected only at phase transitions where `/proc/*/smaps_rollup` is readable. Peak RSS is sampled every 250 ms and can miss short peaks. The initial snapshot already includes the generated text; datasets run sequentially in the same browser, so the 10k baseline may retain allocations from 5k. Browser allocator reuse and garbage collection can change subsequent readings. Other applications were running in the container during part of this run.
+
+| Synthetic workload | Before first viewer RSS / PSS MiB | One viewer loaded RSS / PSS MiB | Two viewers interacting start RSS / PSS MiB | Immediate post-disposal RSS / PSS MiB | Sampled peak summed RSS MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5k × 2k | 420.3 / 186.7 | 550.5 / 300.7 | 638.0 / 384.6 | 633.8 / 375.0 | 701.0 |
+| 10k × 2k | 753.7 / 504.5 | 843.2 / 591.2 | 989.9 / 734.9 | 902.9 / 623.1 | 1,013.0 |
+
+The viewer uses a Worker for each load and transfers model buffers back; this avoids copying those returned buffers, but does not eliminate input, parser, canvas or per-viewer allocations. Two viewers load independently. These observations do not isolate the cause of the peak or establish a process-wide limit. Investigating parsing temporaries, backing stores, and cache residency requires heap/allocation profiles and separate fresh-browser repetitions; sample post-disposal over time to distinguish retained memory from delayed collection. No device memory budget is inferred from this run.
+
+The additional real-data workload is Biopython's Pfam PF02294 Stockholm fixture, containing three sequences, 59 match columns and two embedded tracks. See `tests/fixtures/README.md` for the upstream source and licence. It covers a heterogeneous alignment and its annotations but is too small to represent large biological MSAs. In this run it reached a 16.8 ms P95 frame interval over 10 seconds; this is an observation for this environment, not a performance guarantee. The fixture runs after the synthetic workloads, so its process memory includes earlier allocations.

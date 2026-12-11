@@ -453,6 +453,10 @@ export function createViewer(
     const columnsInput = el("input");
     columnsInput.type = "text"; columnsInput.placeholder = "1-20,35-40";
     columnsInput.setAttribute("aria-label", isZh ? "导出匹配列" : "Export match columns");
+    const selectionInput = el("input");
+    selectionInput.type = "checkbox";
+    const selectionLabel = el("label", "sl-row sl-check");
+    selectionLabel.append(el("span", "", isZh ? "导出当前选择" : "Export current selection"), selectionInput);
     const figureOptions = (): Partial<FigureSpec> => {
       let options: Partial<FigureSpec> = { theme: figureTheme.value as FigureSpec["theme"] };
       const width = widthInput.value.trim();
@@ -462,6 +466,8 @@ export function createViewer(
         options = { ...options, layout: { widthMm } };
       }
       const rows = rowsInput.value.trim();
+      if (selectionInput.checked && (rows || columnsInput.value.trim())) throw new SeqLoomError("INVALID_ARGUMENT", "Clear explicit row and column fields when exporting the selection");
+      if (selectionInput.checked) options = { ...options, ...controller.selectionFigureOptions() };
       if (rows) options = { ...options, rows: { mode: "ids", ids: rows.split(/[\s,]+/).filter(Boolean) } };
       const columns = columnsInput.value.trim();
       if (columns) {
@@ -500,7 +506,7 @@ export function createViewer(
       mkField("PNG DPI", dpiSelect), mkField(isZh ? "背景" : "Background", figureTheme),
       mkField(isZh ? "宽度 (mm，可选)" : "Width (mm, optional)", widthInput),
       mkField(isZh ? "行 ID（可选）" : "Row IDs (optional)", rowsInput),
-      mkField(isZh ? "匹配列（可选）" : "Match columns (optional)", columnsInput), expRow,
+      mkField(isZh ? "匹配列（可选）" : "Match columns (optional)", columnsInput), selectionLabel, expRow,
     );
     sidebar.append(expSec);
   }

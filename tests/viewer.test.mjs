@@ -16,6 +16,26 @@ import {
 
 const ROOT = resolve(import.meta.dirname, "..");
 
+test("selection export uses visible rows and non-contiguous columns", async () => {
+  const ctrl = new ViewerController();
+  await ctrl.load(">a\nACDEFG\n>b\nACDEFG\n", { format: "fasta" });
+  ctrl.dispatch({ type: "setFilter", filter: { columnRanges: [[1, 2], [5, 6]] } });
+  assert.throws(() => ctrl.selectionFigureOptions(), /Select a row/);
+  ctrl.selectFromUser({ kind: "row", origRow: 1 });
+  let result = ctrl.exportSvg(ctrl.selectionFigureOptions());
+  assert.equal(result.metadata.renderedRows, 1);
+  assert.equal(result.metadata.renderedColumns, 4);
+  ctrl.selectFromUser({ kind: "cell", origRow: 1, column: 5 });
+  result = ctrl.exportSvg(ctrl.selectionFigureOptions());
+  assert.equal(result.metadata.renderedRows, 1);
+  assert.equal(result.metadata.renderedColumns, 1);
+  ctrl.selectFromUser({ kind: "column", column: 3 });
+  assert.throws(() => ctrl.selectionFigureOptions(), /hidden/);
+  ctrl.selectFromUser({ kind: "insertion-boundary", afterMatchColumn: 2 });
+  assert.throws(() => ctrl.selectionFigureOptions(), /cannot be exported/);
+  ctrl.dispose();
+});
+
 test("SL-AC09: Presentation breakpoints, keyboard focus, i18n, and non-reloading layout switch", async () => {
   assert.equal(resolvePresentationForWidth("auto", 1200), "studio");
   assert.equal(resolvePresentationForWidth("auto", 900), "embedded");
