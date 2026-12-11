@@ -337,6 +337,44 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
       assert.equal(image.alpha, 0);
     }
 
+    // API scrolling should retain the current canvas until the next paint, then
+    // draw the new viewport. Focused selections must still update the inspector.
+    const interactionAudit = await send("Runtime.evaluate", {
+      expression: `(async () => {
+        const v = window.__seqloomStudio;
+        const fasta = Array.from({length:120}, (_, row) =>
+          ">seq_" + row + "\\n" + (row < 50 ? "A".repeat(300) : "D".repeat(300))
+        ).join("\\n");
+        await v.controller.load(fasta, {format:"fasta"});
+        const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        await frame();
+        const canvas = v.root.querySelector(".sl-stage canvas");
+        const previous = canvas.toDataURL();
+        const themeIcon = v.root.querySelector('[aria-label="Toggle theme"] svg');
+        const trackLabel = v.root.querySelector(".sl-tracks .sl-gutter div");
+        v.dispatch({type:"setScroll", x:600, y:1200});
+        const retainedUntilPaint = canvas.toDataURL() === previous;
+        const stableChrome = themeIcon === v.root.querySelector('[aria-label="Toggle theme"] svg') &&
+          trackLabel === v.root.querySelector(".sl-tracks .sl-gutter div");
+        await frame();
+        const repainted = canvas.toDataURL() !== previous && v.controller.viewport.scrollY > 0;
+        v.dispatch({type:"selection.set", target:{kind:"cell", origRow:90, column:75}, focus:true});
+        await frame();
+        const inspectorUpdated = v.root.querySelector(".sl-inspector").textContent.includes("seq_90");
+        const statusUpdated = v.root.querySelector(".sl-status").textContent.includes("Col 75");
+        v.dispatch({type:"setZoom", cellWidth:10});
+        const zoomUpdated = v.root.querySelector(".sl-zoom").textContent === "71%";
+        return {retainedUntilPaint, stableChrome, repainted, inspectorUpdated, statusUpdated, zoomUpdated};
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    assert.equal(interactionAudit.exceptionDetails, undefined, JSON.stringify(interactionAudit.exceptionDetails));
+    assert.deepEqual(interactionAudit.result.value, {
+      retainedUntilPaint: true, stableChrome: true, repainted: true,
+      inspectorUpdated: true, statusUpdated: true, zoomUpdated: true,
+    });
+
     await send("Network.enable");
     await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
     await send("Page.navigate", { url: pathToFileURL(studioHtmlPath).href });

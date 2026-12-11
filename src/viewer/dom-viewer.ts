@@ -195,8 +195,12 @@ function mkField(label: string, control: HTMLElement): HTMLDivElement {
 }
 
 function sizeCanvas(c: HTMLCanvasElement, w: number, h: number, dpr: number, setStyle = true): void {
-  c.width = Math.round(w * dpr);
-  c.height = Math.round(h * dpr);
+  const physicalWidth = Math.round(w * dpr);
+  const physicalHeight = Math.round(h * dpr);
+  // Reassigning either dimension clears the canvas and resets the context even
+  // when the value is unchanged. Avoid that expensive work on routine updates.
+  if (c.width !== physicalWidth) c.width = physicalWidth;
+  if (c.height !== physicalHeight) c.height = physicalHeight;
   if (setStyle) {
     c.style.width = `${w}px`;
     c.style.height = `${h}px`;
@@ -639,8 +643,10 @@ export function createViewer(
     if (!minimapBar.hidden) {
       const mmRect = minimapCanvas.getBoundingClientRect();
       if (mmRect.width > 0 && mmRect.height > 0) {
-        minimapCanvas.width = Math.max(1, Math.floor(mmRect.width));
-        minimapCanvas.height = Math.max(1, Math.floor(mmRect.height));
+        const mmWidth = Math.max(1, Math.floor(mmRect.width));
+        const mmHeight = Math.max(1, Math.floor(mmRect.height));
+        if (minimapCanvas.width !== mmWidth) minimapCanvas.width = mmWidth;
+        if (minimapCanvas.height !== mmHeight) minimapCanvas.height = mmHeight;
       }
     }
   }
@@ -1124,6 +1130,14 @@ export function createViewer(
       scheduleRender(true, true, true);
     } else if (ev.type === "selection.changed") {
       scheduleRender(false, true, true);
+    } else if (ev.type === "view.changed" && (ev.reason === "scroll" || ev.reason === "focus")) {
+      // Scrolling and keyboard focus do not change layout, track bands or theme.
+      // Reflowing and resizing every canvas here made continuous API scrolling
+      // substantially more expensive and discarded its rendered bitmap.
+      scheduleRender(true, true, false);
+    } else if (ev.type === "view.changed" && (ev.reason === "selection" || ev.reason === "selection.clear")) {
+      // A focused programmatic selection can scroll the viewport as well.
+      scheduleRender(true, true, true);
     } else if (ev.type === "view.changed" || ev.type === "tracks.changed") {
       paletteSelect.value = controller.palette;
       syncChrome();
