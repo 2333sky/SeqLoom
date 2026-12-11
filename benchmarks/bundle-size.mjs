@@ -90,4 +90,10 @@ for (const r of rows) {
         : ` [OVER >= ${r.budgetGzipKiB} KiB]`;
   console.log(`- ${r.name}: ${r.minKiB} KiB min | ${r.gzipKiB} KiB gzip${status}`);
 }
+// The default Viewer loads the Worker separately. Report their transfer sizes
+// together as well as separately, without implying that gzip spans both files.
+const viewer = rows.find((row) => row.name.startsWith("seqloom/viewer "));
+const worker = rows.find((row) => row.name.startsWith("seqloom/worker "));
+const viewerWorkerGzipKiB = (viewer.gzipBytes + worker.gzipBytes) / 1024;
+console.log(`- Viewer + separately loaded Worker: ${viewerWorkerGzipKiB.toFixed(2)} KiB gzip (sum of individually compressed bundles)`);
 if (rows.some((row) => row.withinBudget === false)) process.exitCode = 1;
