@@ -1,0 +1,124 @@
+[
+  {
+    "totalInsertions": 1000,
+    "syncSummaryMs": 68,
+    "syncParseMs": 748,
+    "drawMicrobench": {
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 50,
+        "p95DrawMs": 64
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 1,
+        "p95DrawMs": 2
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 57,
+        "p95DrawMs": 136
+      },
+      "drawSpeedupCanvasVsSvg": 1.1
+    },
+    "environment": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "platform": "MacIntel",
+      "viewport": [
+        1280,
+        748
+      ],
+      "hardwareConcurrency": 4
+    },
+    "dataset": "5000x2000",
+    "jsHeapMiB": null,
+    "slabs": 5,
+    "realViewerWorkerE2E": {
+      "longTasks": null,
+      "frameIntervals": 442,
+      "workerActive": true,
+      "rafIntervalP95Ms": 37,
+      "rafIntervalMedianMs": 22,
+      "selectionToNextFrameP95Ms": 24,
+      "independentModels": true,
+      "firstPresentedFrameMs": 3311,
+      "secondLoadMs": 1005,
+      "durationMs": 10012,
+      "peakJsHeapMiB": null,
+      "meanFps": 44.1
+    },
+    "browserProcessTreeMemory": null,
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M1 (Virtual)",
+      "logicalCpus": 3,
+      "totalMemoryMiB": 7168,
+      "node": "v22.23.5"
+    }
+  },
+  {
+    "totalInsertions": 2000,
+    "syncSummaryMs": 111,
+    "syncParseMs": 1418,
+    "drawMicrobench": {
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 49,
+        "p95DrawMs": 73
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 1,
+        "p95DrawMs": 3
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 64,
+        "p95DrawMs": 87
+      },
+      "drawSpeedupCanvasVsSvg": 1.3
+    },
+    "environment": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.2 Safari/605.1.15",
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "platform": "MacIntel",
+      "viewport": [
+        1280,
+        748
+      ],
+      "hardwareConcurrency": 4
+    },
+    "dataset": "10000x2000",
+    "jsHeapMiB": null,
+    "slabs": 10,
+    "realViewerWorkerE2E": {
+      "longTasks": null,
+      "frameIntervals": 428,
+      "workerActive": true,
+      "rafIntervalP95Ms": 36,
+      "rafIntervalMedianMs": 22,
+      "selectionToNextFrameP95Ms": 35,
+      "independentModels": true,
+      "firstPresentedFrameMs": 1896,
+      "secondLoadMs": 1689,
+      "durationMs": 9986,
+      "peakJsHeapMiB": null,
+      "meanFps": 42.9
+    },
+    "browserProcessTreeMemory": null,
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M1 (Virtual)",
+      "logicalCpus": 3,
+      "totalMemoryMiB": 7168,
+      "node": "v22.23.5"
+    }
+  }
+]

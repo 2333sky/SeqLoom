@@ -26,6 +26,7 @@ import {
 } from "./src/index.ts";
 import {
   MatrixCanvasRenderer,
+  MonochromeGlyphAtlas,
   OverlayCanvasRenderer,
   ViewportGeometry,
 } from "./src/renderer/index.ts";
@@ -217,6 +218,24 @@ async function runDataset(rows, width) {
     renderer.render(ctx, { model, projection: proj, viewport: vp1, palette: "clustal", referenceRow: 0, summary });
   }, 35);
 
+  // Diagnostic comparisons isolate atlas source and glyph compositing costs. These
+  // are synchronous drawing measurements, not end-to-end frame-rate claims.
+  const htmlAtlas = new MonochromeGlyphAtlas((w, h) => {
+    const source = document.createElement("canvas");
+    source.width = w; source.height = h;
+    return source;
+  });
+  const htmlRenderer = new MatrixCanvasRenderer(htmlAtlas);
+  const backgroundOnlyRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(() => null));
+  const drawHtmlAtlas = measureSyncDraw((i) => {
+    vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
+    htmlRenderer.render(ctx, { model, projection: proj, viewport: vp1, palette: "clustal", referenceRow: 0, summary });
+  }, 15);
+  const drawWithoutGlyphs = measureSyncDraw((i) => {
+    vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
+    backgroundOnlyRenderer.render(ctx, { model, projection: proj, viewport: vp1, palette: "clustal", referenceRow: 0, summary });
+  }, 15);
+
   const overlayBench = measureSyncDraw((i) => {
     overlay.render(octx, vp1, proj, {
       selection: { kind: "column", column: 1 + (i % 60) },
@@ -240,6 +259,8 @@ async function runDataset(rows, width) {
   const heapMiB = performance.memory ? Number((performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null;
 
   renderer.dispose();
+  htmlRenderer.dispose();
+  backgroundOnlyRenderer.dispose();
   canvas.remove();
   overlayCanvas.remove();
   svgEl.remove();
@@ -254,6 +275,8 @@ async function runDataset(rows, width) {
     realViewerWorkerE2E: realViewerE2E,
     drawMicrobench: {
       canvasLod1_14x18_dpr2: drawLod1,
+      canvasLod1HtmlAtlas_14x18_dpr2: drawHtmlAtlas,
+      canvasLod1WithoutGlyphs_14x18_dpr2: drawWithoutGlyphs,
       canvasLod2_pixelOverview: drawLod2,
       overlaySelect: overlayBench,
       virtualSvgBaseline_14x18: svgBaseline,
