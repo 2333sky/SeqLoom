@@ -5,13 +5,15 @@
  *  2. Real end-to-end `createViewer` + Web Worker load-to-interactive + continuous requestAnimationFrame scroll intervals.
  */
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpus, release, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import * as esbuild from "esbuild";
+import { runSafariBenchmark } from "./safari-runner.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
+const BROWSER = process.argv.includes("--safari") ? "Safari" : "Chromium";
 const BENCH_DURATION_MS = Number(process.env.SEQLOOM_BENCH_DURATION_MS ?? 10000);
 if (!Number.isFinite(BENCH_DURATION_MS) || BENCH_DURATION_MS < 1000) throw new Error("SEQLOOM_BENCH_DURATION_MS must be at least 1000");
 
@@ -169,8 +171,11 @@ async function runRealViewerRafBench(text) {
 }
 
 async function runDataset(rows, width) {
+  const dataset = rows + "x" + width;
+  await fetch("/__bench_phase?dataset=" + encodeURIComponent(dataset), { cache: "no-store" });
   const text = buildA3m(rows, width);
   const realViewerE2E = await runRealViewerRafBench(text);
+  await fetch("/__bench_phase?dataset=", { cache: "no-store" });
 
   const t0 = performance.now();
   const model = parseAlignment(text, { format: "a3m" });
@@ -240,7 +245,7 @@ async function runDataset(rows, width) {
   svgEl.remove();
 
   return {
-    dataset: rows + "x" + width,
+    dataset,
     environment: { userAgent: navigator.userAgent, platform: navigator.platform, hardwareConcurrency: navigator.hardwareConcurrency, devicePixelRatio: window.devicePixelRatio, drawDpr: dpr, viewport: [innerWidth, innerHeight] },
     slabs: model.slabCount,
     totalInsertions: model.totalInsertions,
@@ -266,38 +271,27 @@ window.__runBench = async () => {
 };
 `;
 
-async function runCdpBenchmark() {
-  const workerBuilt = await esbuild.build({
-    entryPoints: [resolve(ROOT, "src/worker/entry.ts")],
-    bundle: true,
-    format: "iife",
-    platform: "browser",
-    target: "es2022",
-    minify: true,
-    write: false,
-  });
-  const built = await esbuild.build({
-    stdin: { contents: HARNESS_CODE, resolveDir: ROOT, loader: "ts" },
-    bundle: true,
-    format: "iife",
-    platform: "browser",
-    target: "es2022",
-    minify: true,
-    write: false,
-  });
+/** Sample Linux browser + child RSS, including renderers that host Web Workers.
+ * RSS is summed across processes and may count shared pages more than once. */
+function sampleProcessTree(rootPid) {
+  if (process.platform !== "linux" || !rootPid) return null;
+  const output = spawnSync("ps", ["-e", "-o", "pid=,ppid=,rss="], { encoding: "utf8" });
+  if (output.status !== 0) return null;
+  const processes = output.stdout.trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const descendants = new Set([rootPid]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [pid, ppid] of processes) {
+      if (descendants.has(ppid) && !descendants.has(pid)) { descendants.add(pid); changed = true; }
+    }
+  }
+  const included = processes.filter(([pid]) => descendants.has(pid));
+  if (!included.some(([pid]) => pid === rootPid)) return null;
+  return { rssKiB: included.reduce((sum, [, , rss]) => sum + rss, 0), processes: included.length };
+}
 
-  const workerLiteral = JSON.stringify(workerBuilt.outputFiles[0].text).replaceAll("</script>", "<\\/script>");
-  const jsBundle = built.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
-  const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};window.__SEQLOOM_BENCH_DURATION_MS__=${BENCH_DURATION_MS};</script><script>${jsBundle}</script></body></html>`;
-
-  const server = createServer((_req, res) => {
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(html);
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const { port } = server.address();
-  const url = `http://127.0.0.1:${port}/`;
-
+async function runChromiumBenchmark(url, onSpawn) {
   const userDataDir = mkdtempSync(join(tmpdir(), "seqloom-chrome-"));
   const chrome = spawn(
     process.env.CHROME_PATH ?? (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : "/usr/bin/chromium"),
@@ -313,6 +307,7 @@ async function runCdpBenchmark() {
     ],
     { stdio: ["ignore", "pipe", "pipe"] },
   );
+  onSpawn(chrome);
 
   try {
     const wsUrl = await new Promise((resolveWs, rejectWs) => {
@@ -390,17 +385,94 @@ async function runCdpBenchmark() {
       throw new Error(`Browser benchmark exception: ${JSON.stringify(evalRes.exceptionDetails)}`);
     }
 
-    console.log("\n=== SeqLoom Real Headless Chromium E2E + Draw Micro-Benchmark ===");
-    console.log(JSON.stringify(evalRes.result.value, null, 2));
+    return evalRes.result.value;
   } finally {
-    const exited = new Promise((r) => chrome.once("exit", r));
+    const exited = new Promise((resolve) => {
+      if (chrome.exitCode !== null || chrome.signalCode !== null) resolve();
+      else chrome.once("exit", resolve);
+    });
     chrome.kill("SIGKILL");
-    await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
-    server.close();
+    await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1500))]);
     try {
       rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
     } catch {}
   }
 }
 
-await runCdpBenchmark();
+async function runBrowserBenchmark() {
+  const workerBuilt = await esbuild.build({
+    entryPoints: [resolve(ROOT, "src/worker/entry.ts")],
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    write: false,
+  });
+  const built = await esbuild.build({
+    stdin: { contents: HARNESS_CODE, resolveDir: ROOT, loader: "ts" },
+    bundle: true,
+    format: "iife",
+    platform: "browser",
+    target: "es2022",
+    minify: true,
+    write: false,
+  });
+
+  const workerLiteral = JSON.stringify(workerBuilt.outputFiles[0].text).replaceAll("</script>", "<\\/script>");
+  const jsBundle = built.outputFiles[0].text.replaceAll("</script>", "<\\/script>");
+  const html = `<!doctype html><html><body><script>window.__SEQLOOM_WORKER_SRC__=${workerLiteral};window.__SEQLOOM_BENCH_DURATION_MS__=${BENCH_DURATION_MS};</script><script>${jsBundle}</script></body></html>`;
+
+  let activeDataset = "";
+  const memorySamples = new Map();
+  let chrome;
+  const sample = () => {
+    if (!activeDataset) return;
+    const current = sampleProcessTree(chrome?.pid);
+    if (!current) return;
+    const previous = memorySamples.get(activeDataset) ?? { rssKiB: 0, processes: 0, samples: 0 };
+    memorySamples.set(activeDataset, {
+      rssKiB: Math.max(previous.rssKiB, current.rssKiB),
+      processes: Math.max(previous.processes, current.processes),
+      samples: previous.samples + 1,
+    });
+  };
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith("/__bench_phase?")) {
+      activeDataset = new URL(req.url, "http://localhost").searchParams.get("dataset") ?? "";
+      sample();
+      res.writeHead(204); res.end(); return;
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(html);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const { port } = server.address();
+  const url = `http://127.0.0.1:${port}/`;
+
+  const sampler = setInterval(sample, 250);
+  try {
+    const results = BROWSER === "Safari"
+      ? await runSafariBenchmark(url)
+      : await runChromiumBenchmark(url, (child) => { chrome = child; });
+    for (const result of results) {
+      const peak = memorySamples.get(result.dataset);
+      result.browserProcessTreeMemory = peak ? {
+        peakSummedRssMiB: Number((peak.rssKiB / 1024).toFixed(1)),
+        maxProcesses: peak.processes, samples: peak.samples, intervalMs: 250,
+      } : null;
+      result.collector = {
+        platform: process.platform, kernel: release(), cpuModel: cpus()[0]?.model ?? null,
+        logicalCpus: cpus().length, totalMemoryMiB: Math.round(totalmem() / 1048576), node: process.version,
+      };
+    }
+    if (process.env.SEQLOOM_BENCH_OUTPUT) writeFileSync(resolve(process.env.SEQLOOM_BENCH_OUTPUT), JSON.stringify(results, null, 2) + "\n");
+    console.log(`\n=== SeqLoom ${BROWSER} E2E + Draw Micro-Benchmark ===`);
+    console.log(JSON.stringify(results, null, 2));
+  } finally {
+    clearInterval(sampler);
+    server.close();
+  }
+}
+
+await runBrowserBenchmark();

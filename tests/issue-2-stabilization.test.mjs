@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -76,6 +76,45 @@ test('raw byte, long line, gzip expansion and stalled source cancellation are bo
     setTimeout(() => ctrl.abort(), 10);
     await assert.rejects(() => Promise.race([parsing, new Promise((_, reject) => setTimeout(() => reject(new Error('cancellation timed out')), 2000))]), errCode('CANCELLED'));
   } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('wide coordinate cache and long row descriptions respect memory budgets', async () => {
+  const sequence = 'A'.repeat(100_000);
+  const input = Array.from({ length: 14 }, (_, i) => `>r${i}\n${sequence}\n`).join('');
+  const model = parseAlignment(input, { format: 'fasta' });
+  for (let i = 0; i < model.rowCount; i++) assert.equal(model.columnToResidue(i, 100_000), 100_000);
+  assert.ok(model.coordCacheBytes <= 8 * 1024 * 1024);
+  assert.ok(model.coordCacheSize < model.rowCount, 'large row indexes should evict under the byte budget');
+  assert.equal(model.columnToResidue(0, 100_000), 100_000);
+
+  const base = mkdtempSync(join(tmpdir(), 'seqloom-metadata-budget-'));
+  try {
+    const file = join(base, 'long.fa');
+    writeFileSync(file, `>row ${'x'.repeat(1024 * 1024)}\nAAAA\n`);
+    const cache = new ReadOnlyModelCache({ maxBytes: 9 * 1024 * 1024 });
+    await cache.getOrLoad(file, { format: 'fasta' });
+    assert.equal(cache.size, 0, 'large descriptions must count against the cache budget');
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test('gzip expansion stops at the limit without an unbounded RSS spike', () => {
+  const compressed = gzipSync(Buffer.from(`>row\n${'A'.repeat(16 * 1024 * 1024)}\n`));
+  const script = `
+    import { parseAlignmentStream } from './src/parsers/index.ts';
+    const bytes = Buffer.from(process.env.SEQLOOM_TEST_GZIP, 'base64');
+    const before = process.resourceUsage().maxRSS;
+    let code;
+    try { await parseAlignmentStream((async function* () { yield bytes; })(), {format:'fasta',limits:{maxBytes:1024*1024}}); }
+    catch (error) { code = error.code; }
+    console.log(JSON.stringify({code, peakIncreaseKiB: Math.max(0, process.resourceUsage().maxRSS-before)}));
+  `;
+  const child = spawnSync(process.execPath, ['--experimental-strip-types', '--input-type=module', '-e', script], {
+    cwd: resolve(import.meta.dirname, '..'), encoding: 'utf8', env: { ...process.env, SEQLOOM_TEST_GZIP: compressed.toString('base64') }, timeout: 20_000,
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const result = JSON.parse(child.stdout);
+  assert.equal(result.code, 'LIMIT_EXCEEDED');
+  assert.ok(result.peakIncreaseKiB < 128 * 1024, `decompression peak grew by ${result.peakIncreaseKiB} KiB`);
 });
 
 test('cancelled file staging leaves no output or partial overwrite', async () => {

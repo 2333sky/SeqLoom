@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { parseAlignmentAsync } from "../src/index.ts";
 import {
@@ -224,10 +225,19 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
         const m = v.controller.model;
         v.controller.selectFromUser({ kind: "cell", origRow: 1, column: 12 });
         const snap = v.controller.inspectSelection();
+        const insertionHiddenByDefault = !v.controller.builtInTracks.includes("insertion");
+        v.dispatch({ type: "track.setBuiltIn", id: "insertion", visible: true });
+        const insertionCanBeEnabled = v.controller.builtInTracks.includes("insertion");
+        v.controller.selectFromUser({ kind: "insertion-boundary", afterMatchColumn: 11, origRow: 1 });
+        const insertionDetails = v.controller.inspectSelection()?.insertionEntries.some((entry) => entry.sequence === "gg");
         v.dispatch({ type: "setPresentation", presentation: "compact" });
         const compactPres = v.root.dataset.presentation;
+        const compactSidebarHidden = v.root.querySelector(".sl-sidebar").hidden;
+        v.dispatch({ type: "setPresentation", presentation: "embedded" });
+        const embeddedPres = v.root.dataset.presentation;
         v.dispatch({ type: "setPresentation", presentation: "studio" });
         const studioPres = v.root.dataset.presentation;
+        const studioThreeColumn = !v.root.querySelector(".sl-sidebar").hidden && !v.root.querySelector(".sl-inspector").hidden && Boolean(v.root.querySelector(".sl-stage"));
         const svg = v.exportSvg();
         return {
           workerActive: v.controller.workerActive,
@@ -236,8 +246,14 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
           tracksCount: v.controller.externalTracks.length,
           generation: v.controller.generation,
           inspectedResiduePos: snap?.residuePosition,
+          insertionHiddenByDefault,
+          insertionCanBeEnabled,
+          insertionDetails,
           compactPres,
+          compactSidebarHidden,
+          embeddedPres,
           studioPres,
+          studioThreeColumn,
           svgStartsWithSvg: svg.svg.startsWith("<svg "),
           hasCanvas: v.root.querySelectorAll("canvas").length >= 4,
         };
@@ -245,7 +261,6 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
       returnByValue: true,
     });
 
-    ws.close();
     assert.equal(audit.exceptionDetails, undefined);
     const val = audit.result.value;
     assert.equal(val.workerActive, true);
@@ -254,10 +269,90 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     assert.equal(val.tracksCount, 3);
     assert.equal(val.generation, 1); // layout switches did not reload model
     assert.equal(val.inspectedResiduePos, 14); // hit1 has "gg" insertion after col 11 -> col 12 is residue 14!
+    assert.equal(val.insertionHiddenByDefault, true);
+    assert.equal(val.insertionCanBeEnabled, true);
+    assert.equal(val.insertionDetails, true);
     assert.equal(val.compactPres, "compact");
+    assert.equal(val.compactSidebarHidden, true);
+    assert.equal(val.embeddedPres, "embedded");
     assert.equal(val.studioPres, "studio");
+    assert.equal(val.studioThreeColumn, true);
     assert.equal(val.svgStartsWithSvg, true);
     assert.equal(val.hasCanvas, true);
+
+    const exportAudit = await send("Runtime.evaluate", {
+      expression: `(async () => {
+        const v = window.__seqloomStudio;
+        const root = v.root;
+        const control = (name) => root.querySelector('[aria-label="' + name + '"]');
+        control("Figure width (mm)").value = "12";
+        control("Export row IDs").value = "r1,r2";
+        control("Export match columns").value = "1-3,8-10";
+        control("Figure background").value = "transparent";
+        control("PNG DPI").value = "1200";
+        const options = { layout: { widthMm: 12 }, rows: { mode: "ids", ids: ["r1", "r2"] }, columns: { mode: "ranges", ranges: [[1,3],[8,10]] }, theme: "transparent" };
+        const expectedSvg = v.exportSvg(options).svg;
+        let captured;
+        const originalUrl = URL.createObjectURL;
+        const originalClick = HTMLAnchorElement.prototype.click;
+        URL.createObjectURL = function(blob) { captured = blob; return originalUrl.call(this, blob); };
+        HTMLAnchorElement.prototype.click = function() {};
+        const buttons = [...root.querySelectorAll('.sl-export button')];
+        const svgButton = buttons.find((button) => button.textContent.trim() === "SVG");
+        try {
+          svgButton.click();
+          const uiSvg = await captured.text();
+          control("Figure width (mm)").value = "-1";
+          svgButton.click();
+          const invalidWidthReported = !root.querySelector('.sl-error-banner').hidden;
+          control("Figure width (mm)").value = "12";
+          const images = [];
+          for (const dpi of [600, 1200]) {
+            const blob = await v.exportPngBlob(dpi, options);
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            const view = new DataView(bytes.buffer);
+            const tag = bytes.findIndex((_, i) => bytes[i] === 112 && bytes[i+1] === 72 && bytes[i+2] === 89 && bytes[i+3] === 115);
+            const bitmap = await createImageBitmap(blob);
+            const canvas = document.createElement('canvas'); canvas.width = bitmap.width; canvas.height = bitmap.height;
+            const context = canvas.getContext('2d'); context.drawImage(bitmap, 0, 0);
+            const alpha = context.getImageData(0, 0, 1, 1).data[3]; bitmap.close();
+            images.push({dpi, width:view.getUint32(16), ppm:view.getUint32(tag + 4), alpha});
+          }
+          let oversized;
+          try { await v.exportPngBlob(1200, {layout:{widthMm:1000}}); } catch (error) { oversized = error.code; }
+          return { matchesUi: uiSvg === expectedSvg, invalidWidthReported, images, oversized };
+        } finally { URL.createObjectURL = originalUrl; HTMLAnchorElement.prototype.click = originalClick; }
+      })()`,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    assert.equal(exportAudit.exceptionDetails, undefined, JSON.stringify(exportAudit.exceptionDetails));
+    const exp = exportAudit.result.value;
+    assert.equal(exp.matchesUi, true);
+    assert.equal(exp.invalidWidthReported, true);
+    assert.equal(exp.oversized, "LIMIT_EXCEEDED");
+    for (const image of exp.images) {
+      assert.equal(image.width, Math.round(12 / 25.4 * image.dpi));
+      assert.equal(image.ppm, Math.round(image.dpi / 0.0254));
+      assert.equal(image.alpha, 0);
+    }
+
+    await send("Network.enable");
+    await send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: 0, uploadThroughput: 0 });
+    await send("Page.navigate", { url: pathToFileURL(studioHtmlPath).href });
+    let offlineResult;
+    for (let i = 0; i < 100 && !offlineResult; i++) {
+      try {
+        const result = await send("Runtime.evaluate", {
+          expression: `location.protocol === "file:" && window.__seqloomStudio?.controller.model ? ({rows:window.__seqloomStudio.controller.model.rowCount, worker:window.__seqloomStudio.controller.workerActive, svg:window.__seqloomStudio.exportSvg().svg.startsWith("<svg ")}) : null`,
+          returnByValue: true,
+        });
+        offlineResult = result.result?.value;
+      } catch { /* navigation may temporarily replace the execution context */ }
+      if (!offlineResult) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    ws.close();
+    assert.deepEqual(offlineResult, { rows: 8, worker: true, svg: true }, "offline file:// Studio must load, use its Worker and export");
   } finally {
     const exited = new Promise((r) => chrome.once("exit", r));
     chrome.kill("SIGKILL");

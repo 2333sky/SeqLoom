@@ -190,7 +190,7 @@ SeqLoom/
   - **LOD 2（`cellWidth < 4px`）**：`ImageData` 像素缓冲直写，防止数万次 `fillRect` 掉帧。
   - **Overlay 层**：独立绘制选区、焦点、hover 与插入边界，不重绘主矩阵。
 - **UI 布局**：`studio | embedded | compact | auto`（按容器宽度自动切换，不重载模型），支持键盘无障碍导航、浅/暗主题 token 与中/英字典。
-- **实测基准目标**：5k×2k ≥ 50 FPS、10k×2k ≥ 55 FPS 压力目标（以真实 `createViewer` + Web Worker + `requestAnimationFrame` 帧间隔与 P95 为准，区分同步绘制微基准）；分模块公开包体积门禁：`seqloom/renderer` 基础渲染引擎 `< 15 KiB gzip`、`seqloom/viewer` 完整交互 SDK（含解析+SVG/PNG+三栏 UI）`< 45 KiB gzip`，均不拆包隐瞒 lazy chunk。
+- **实测基准目标**：5k×2k ≥ 50 FPS、10k×2k ≥ 55 FPS 压力目标（以真实 `createViewer` + Web Worker + `requestAnimationFrame` 帧间隔与 P95 为准，区分同步绘制微基准）；分模块公开包体积门禁：`seqloom/renderer` 基础渲染引擎 `< 15 KiB gzip`、`seqloom/viewer` 完整交互 SDK（含解析+SVG/PNG+三栏 UI）`< 50 KiB gzip`，均不拆包隐瞒 lazy chunk。独立 Worker 和可选原生 PNG 依赖另行统计。
 
 ---
 

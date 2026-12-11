@@ -10,6 +10,7 @@ import {
   type LogoHeightMode,
 } from "../core/statistics.ts";
 import {
+  contiguousScalarRuns,
   projectTrack,
   validateTrack,
   type TrackSpec,
@@ -422,13 +423,17 @@ function renderExternalTrackBand(
         parts.push(svgRect(bx - 1.5, y + h - 1 - barH, 3, barH, "#ea580c"));
       }
     } else if (projected.display === "line") {
-      const pts = projected.scalarMatchPoints.map((pt) => {
-        const px = colX[pt.visibleCol] + cellW / 2;
-        const py = y + h - 2 - clamp01((pt.value - minVal) / span) * (h - 4);
-        return `${f2(px)},${f2(py)}`;
-      });
-      if (pts.length >= 2) {
-        parts.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${theme.accent}" stroke-width="1.5"/>`);
+      for (const run of contiguousScalarRuns(projected.scalarMatchPoints)) {
+        const pts = run.map((pt) => {
+          const px = colX[pt.visibleCol] + cellW / 2;
+          const py = y + h - 2 - clamp01((pt.value - minVal) / span) * (h - 4);
+          return [px, py] as const;
+        });
+        if (pts.length === 1) {
+          parts.push(`<circle cx="${f2(pts[0][0])}" cy="${f2(pts[0][1])}" r="2" fill="${theme.accent}"/>`);
+        } else {
+          parts.push(`<polyline points="${pts.map(([x, py]) => `${f2(x)},${f2(py)}`).join(" ")}" fill="none" stroke="${theme.accent}" stroke-width="1.5"/>`);
+        }
       }
     } else {
       for (const pt of projected.scalarMatchPoints) {
@@ -466,7 +471,11 @@ function renderExternalTrackBand(
       counts.set(key, idx + 1);
       const cy = Math.max(y + 4, y + h - 5 - idx * 6);
       const fill = sanitizeColor(mp.item.color, mp.kind === "boundary" ? "#ea580c" : "#dc2626");
-      parts.push(`<circle cx="${f2(cx)}" cy="${f2(cy)}" r="2.6" fill="${fill}"/>`);
+      const label = mp.item.label ?? (typeof mp.item.value === "string" ? mp.item.value : mp.item.alt ? `${mp.item.residue ?? ""}${mp.item.position}${mp.item.alt}` : undefined);
+      parts.push(`<circle cx="${f2(cx)}" cy="${f2(cy)}" r="2.6" fill="${fill}">${label ? `<title>${escapeXml(label)}</title>` : ""}</circle>`);
+      if (label && idx === 0 && cellW >= 14) {
+        parts.push(`<text x="${f2(cx)}" y="${f2(y + 9)}" text-anchor="middle" style="font-size:8px;fill:${fill}">${escapeXml(truncateLabel(label, 24))}</text>`);
+      }
     }
   }
 }

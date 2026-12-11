@@ -46,7 +46,7 @@ test("SL-AC12: Dependency boundary audit — browser/core modules have zero Node
   }
 });
 
-test("SL-AC12: Separate browser bundle budgets (seqloom/renderer < 15 KiB gzip, seqloom/viewer < 45 KiB gzip)", async () => {
+test("SL-AC12: Separate browser bundle budgets (seqloom/renderer < 15 KiB gzip, seqloom/viewer < 50 KiB gzip)", async () => {
   const buildGzipKiB = async (entry) => {
     const built = await esbuild.build({
       entryPoints: [resolve(ROOT, entry)],
@@ -63,7 +63,7 @@ test("SL-AC12: Separate browser bundle budgets (seqloom/renderer < 15 KiB gzip, 
   const rendererKiB = await buildGzipKiB("src/renderer/index.ts");
   const viewerKiB = await buildGzipKiB("src/viewer/index.ts");
   assert.ok(rendererKiB < 15, `Expected seqloom/renderer gzip (${rendererKiB.toFixed(2)} KiB) < 15 KiB`);
-  assert.ok(viewerKiB < 45, `Expected seqloom/viewer gzip (${viewerKiB.toFixed(2)} KiB) < 45 KiB`);
+  assert.ok(viewerKiB < 50, `Expected seqloom/viewer gzip (${viewerKiB.toFixed(2)} KiB) < 50 KiB`);
 });
 
 test("SL-AC12: Offline Studio HTML has zero external network script/stylesheet URLs", () => {

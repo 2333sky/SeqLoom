@@ -223,6 +223,8 @@ Explicit A3M and aligned FASTA support single-pass streaming, including incremen
 
 `AlignmentModel.insertionStore` returns a snapshot. The explicitly unsafe borrowed view is for trusted read-only algorithms and must never be mutated, transferred or retained after model transfer. Constructing a model from transferable data takes ownership and detaches the supplied buffers; `toTransferable()` moves them out without copying the matrix and invalidates scientific queries on the original model. Metadata remains readable. Do not share or reuse the transferred views.
 
+Embedded track metadata must be JSON-compatible. Typed-array metadata is converted to frozen number arrays so callers cannot mutate a model through an annotation buffer; `DataView`, raw `ArrayBuffer` and non-plain objects are rejected.
+
 ### A3M: preserve biology, keep the matrix clean
 
 ```text
@@ -241,6 +243,10 @@ homolog D: match column 3, biological residue 6
 ```
 
 Match columns and residue positions are 1-based; insertion boundaries run from 0 to alignment width, and insertion offsets are 1-based. Internal row indices are 0-based. A gap does not represent a biological residue. Hidden insertions still contribute to the true residue numbering.
+
+The optional insertion-frequency track is off by default. Enable it in the Studio Tracks panel or dispatch `track.setBuiltIn` with `id: "insertion"`. Insertion details and residue coordinates remain available when the track is hidden.
+
+The Studio export panel accepts 300, 600 or 1200 DPI PNG, white/transparent/dark backgrounds, an optional physical width, row IDs and 1-based match-column ranges such as `1-20,35-40`. Empty row and column fields use the current projection; explicit fields override it. Oversized PNGs are rejected instead of silently changing the requested physical dimensions. The same controls are available programmatically through `FigureSpec`; CLI and MCP can accept a spec and validated TrackSpec JSON.
 
 ### Identity-aware annotation tracks
 
@@ -292,13 +298,14 @@ npm test
 npm run test:package
 npm run bench:bundle
 npm run bench:browser
+npm run bench:safari # macOS with Safari Remote Automation enabled
 ```
 
-The browser benchmark requires a compatible Chromium environment. It distinguishes synchronous drawing microbenchmarks from actual Viewer requestAnimationFrame intervals; neither alone establishes production performance on every device.
+The browser benchmark requires a compatible Chromium environment; the Safari variant uses the installed macOS Safari and `safaridriver`. Set `SEQLOOM_BENCH_OUTPUT` to save JSON results. Linux Chromium additionally samples summed resident memory across the browser process tree, including renderers hosting Workers; shared pages may be counted more than once and brief spikes may be missed. Synchronous drawing microbenchmarks and actual Viewer `requestAnimationFrame` intervals are reported separately; neither establishes production performance on every device. CI runs both browser benchmarks and retains their results as artifacts when the corresponding runner succeeds.
 
 [CI workflow](.github/workflows/ci.yml) · [Actions runs](https://github.com/2333sky/SeqLoom/actions) · [Tests](tests/) · [Benchmarks](benchmarks/)
 
-The current gzip budgets are 15 KiB for the renderer entry and 45 KiB for the full Viewer entry, with Worker and export reported separately. These are entry-point audit budgets, not the total network transfer size. End-to-end performance, memory and target-browser acceptance remain release gates.
+The current gzip budgets are <15 KiB for the renderer entry and <50 KiB for the full Viewer entry, with the Worker and export reported separately. The Viewer is measured as one bundled entry including parsing, SVG/PNG support and UI; lazy chunks are not omitted to satisfy the budget. The independently loaded Worker and optional native PNG dependency are additional to this entry-point measurement. End-to-end performance, memory and target-browser acceptance remain release gates.
 
 ### Local packaging preview
 
@@ -308,7 +315,7 @@ The package exports compiled ESM and TypeScript declarations. It is still marked
 npm pack
 ```
 
-`npm run test:package` installs a real tarball into an empty project and checks Node ESM, declarations, CLI/MCP agreement, an esbuild React consumer, and Worker assets. With `CHROME_PATH` set to a Chromium executable (or `/usr/bin/google-chrome` installed), it also runs the installed default, injected and Blob Workers, Web Component and bundled React consumer. It does not prove every bundler or CSP configuration. Do not assume a registry install of `seqloom` is available; package naming and the `private` flag still require a release decision.
+`npm run test:package` installs a real tarball into an empty project and checks Node ESM, declarations, CLI/MCP agreement, an esbuild React consumer, and Worker assets. With `CHROME_PATH` set to a Chromium executable (or `/usr/bin/google-chrome` installed), it also runs the installed default, injected and Blob Workers, Web Component, bundled React consumer and a `worker-src 'none'` CSP case. It does not prove every bundler or CSP configuration. Do not assume a registry install of `seqloom` is available; package naming and the `private` flag still require a release decision.
 
 ## Project status and roadmap
 

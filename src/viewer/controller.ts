@@ -332,12 +332,6 @@ export class ViewerController {
       this.#filter = {};
       this.#sort = "original";
 
-      if (model.source.format === "a3m" && model.totalInsertions > 0) {
-        this.#builtInTracks.add("insertion");
-      } else {
-        this.#builtInTracks.delete("insertion");
-      }
-
       this.#rebuildProjection();
       this.viewport.setScroll(0, 0);
       this.#loading = false;

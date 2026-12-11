@@ -3,7 +3,7 @@ import type { AlignmentModel } from "../core/model.ts";
 import { logoLetterColor, type PaletteName } from "../core/palettes.ts";
 import type { Projection } from "../core/projection.ts";
 import { columnStatistics, type LogoHeightMode } from "../core/statistics.ts";
-import { projectTrack, type TrackSpec } from "../core/tracks.ts";
+import { contiguousScalarRuns, projectTrack, type TrackSpec } from "../core/tracks.ts";
 import { LOGO_GLYPH_PATHS } from "../export/logo-paths.ts";
 import type { CompactColumnSummary } from "../worker/protocol.ts";
 import { mixTileHex } from "./matrix-canvas.ts";
@@ -181,21 +181,11 @@ export class TracksCanvasRenderer {
               drawCalls++;
             }
           } else if (projected.display === "line") {
-            const runs: [number, number][][] = [];
-            let cur: [number, number][] = [];
-            let prevVc = -2;
-            for (const pt of projected.scalarMatchPoints) {
-              if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
-              const px = viewport.colToViewportX(pt.visibleCol) + cellW / 2;
-              const py = y + h - 4 - clamp01((pt.value - lo) / span) * (h - 9);
-              if (pt.visibleCol !== prevVc + 1 && cur.length) {
-                runs.push(cur);
-                cur = [];
-              }
-              cur.push([px, py]);
-              prevVc = pt.visibleCol;
-            }
-            if (cur.length) runs.push(cur);
+            const points = projected.scalarMatchPoints.filter((pt) => pt.visibleCol >= colStart && pt.visibleCol < colEnd);
+            const runs = contiguousScalarRuns(points).map((run) => run.map((pt): [number, number] => [
+              viewport.colToViewportX(pt.visibleCol) + cellW / 2,
+              y + h - 4 - clamp01((pt.value - lo) / span) * (h - 9),
+            ]));
 
             ctx.strokeStyle = accent;
             ctx.lineWidth = 1.8;
@@ -204,6 +194,14 @@ export class TracksCanvasRenderer {
               pts.forEach(([px, py], i) => (move && !i ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
             };
             for (const run of runs) {
+              if (run.length === 1) {
+                ctx.fillStyle = accent;
+                ctx.beginPath();
+                ctx.arc(run[0][0], run[0][1], 2, 0, Math.PI * 2);
+                ctx.fill();
+                drawCalls++;
+                continue;
+              }
               if (run.length >= 2) {
                 ctx.fillStyle = isDark ? "rgba(10,132,255,0.14)" : "rgba(0,122,255,0.09)";
                 ctx.beginPath();

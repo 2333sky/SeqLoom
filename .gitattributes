@@ -1,0 +1,5 @@
+# Preserve upstream alignment and licence bytes, including intentional whitespace.
+tests/fixtures/biopython/protein.aln -text whitespace=-blank-at-eol,-blank-at-eof
+tests/fixtures/hmmer/LICENSE -text whitespace=-blank-at-eol,-blank-at-eof
+tests/fixtures/hmmer/*.sto -text whitespace=-blank-at-eol,-blank-at-eof
+tests/fixtures/hmmer/*.clustal -text whitespace=-blank-at-eol,-blank-at-eof

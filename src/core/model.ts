@@ -137,13 +137,27 @@ const DEFAULT_COORD_LRU_CAPACITY = 64;
 export const MAX_COORD_CACHE_BYTES = 8 * 1024 * 1024;
 const MAX_SEQUENCE_IDENTITY_CACHE_ENTRIES = 1024;
 
-function freezeMetadata<T>(value: T): T {
-  if (value && typeof value === "object" && !ArrayBuffer.isView(value) && !(value instanceof ArrayBuffer) && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    if (Array.isArray(value)) for (const child of value) freezeMetadata(child);
-    else for (const child of Object.values(value)) freezeMetadata(child);
+/** Typed-array metadata is copied to frozen number arrays (the canonical JSON representation). */
+function freezeMetadata<T>(value: T, seen = new WeakSet<object>()): T {
+  if (!value || typeof value !== "object") return value;
+  if (ArrayBuffer.isView(value)) {
+    if (value instanceof DataView || typeof (value as unknown as { length?: unknown }).length !== "number") {
+      throw new SeqLoomError("INVALID_ARGUMENT", "Metadata requires JSON-compatible arrays");
+    }
+    return Object.freeze(Array.from(value as unknown as ArrayLike<number>)) as unknown as T;
   }
-  return value;
+  if (value instanceof ArrayBuffer || (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype)) {
+    throw new SeqLoomError("INVALID_ARGUMENT", "Metadata requires JSON-compatible objects");
+  }
+  if (seen.has(value)) return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) if (i in value) value[i] = freezeMetadata(value[i], seen);
+  } else {
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) record[key] = freezeMetadata(record[key], seen);
+  }
+  return Object.freeze(value);
 }
 
 // Take ownership by moving the backing buffers, not by copying a large matrix.

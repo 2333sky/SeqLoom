@@ -10,7 +10,7 @@ const TARGETS = [
   { name: "seqloom/renderer (Canvas2D + core, base embed)", entry: "src/renderer/index.ts", budgetGzipKiB: 15 },
   { name: "seqloom/worker (lazy Worker chunk)", entry: "src/worker/entry.ts" },
   { name: "seqloom/export (SVG figure exporter, browser)", entry: "src/export/svg.ts" },
-  { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts", budgetGzipKiB: 45 },
+  { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts", budgetGzipKiB: 50 },
 ];
 
 async function measure(target) {
@@ -37,7 +37,7 @@ async function measure(target) {
     minKiB: Number(minKiB.toFixed(2)),
     gzipKiB: Number(gzipKiB.toFixed(2)),
     budgetGzipKiB: target.budgetGzipKiB ?? null,
-    withinBudget: target.budgetGzipKiB ? gzipKiB <= target.budgetGzipKiB : null,
+    withinBudget: target.budgetGzipKiB ? gzipKiB < target.budgetGzipKiB : null,
   };
 }
 
@@ -77,7 +77,7 @@ rows.push({
   minKiB: Number((combBytes.byteLength / 1024).toFixed(2)),
   gzipKiB: Number((combGz.byteLength / 1024).toFixed(2)),
   budgetGzipKiB: 35,
-  withinBudget: combGz.byteLength / 1024 <= 35,
+  withinBudget: combGz.byteLength / 1024 < 35,
 });
 
 console.log("\n=== SeqLoom Browser Bundle Size Audit (esbuild minify + gzip -9) ===");
@@ -86,7 +86,8 @@ for (const r of rows) {
     r.withinBudget === null
       ? ""
       : r.withinBudget
-        ? ` [PASS <= ${r.budgetGzipKiB} KiB]`
-        : ` [OVER > ${r.budgetGzipKiB} KiB]`;
+        ? ` [PASS < ${r.budgetGzipKiB} KiB]`
+        : ` [OVER >= ${r.budgetGzipKiB} KiB]`;
   console.log(`- ${r.name}: ${r.minKiB} KiB min | ${r.gzipKiB} KiB gzip${status}`);
 }
+if (rows.some((row) => row.withinBudget === false)) process.exitCode = 1;

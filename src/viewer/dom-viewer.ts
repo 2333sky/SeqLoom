@@ -1,7 +1,8 @@
 import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
 import { projectTrack } from "../core/tracks.ts";
-import type { FigureSpec } from "../export/figure-spec.ts";
+import { SeqLoomError } from "../core/errors.ts";
+import { DEFAULT_EXPORT_LIMITS, type FigureSpec } from "../export/figure-spec.ts";
 import { injectPngPhysChunk } from "../export/png.ts";
 import type { SvgExportResult } from "../export/svg.ts";
 import { MatrixCanvasRenderer, mixTileHex } from "../renderer/matrix-canvas.ts";
@@ -33,7 +34,7 @@ export interface SeqLoomViewerInstance {
   exportState(): ViewStateV1;
   restoreState(snapshot: ViewStateV1): StateRestoreReport;
   exportSvg(overrides?: Partial<FigureSpec>): SvgExportResult;
-  exportPngBlob(dpi?: 300 | 600, overrides?: Partial<FigureSpec>): Promise<Blob>;
+  exportPngBlob(dpi?: 300 | 600 | 1200, overrides?: Partial<FigureSpec>): Promise<Blob>;
   dispose(): void;
 }
 
@@ -403,17 +404,71 @@ export function createViewer(
 
   if (features.export) {
     const expSec = el("section", "sl-col sl-card sl-export");
-    expSec.append(el("h3", "", isZh ? "导出图像 (300 DPI)" : "Export (300 DPI)"));
+    expSec.append(el("h3", "", isZh ? "导出图像" : "Export figure"));
+    const dpiSelect = el("select");
+    dpiSelect.setAttribute("aria-label", "PNG DPI");
+    fillSelect(dpiSelect, [["300", "300 DPI"], ["600", "600 DPI"], ["1200", "1200 DPI"]]);
+    const figureTheme = el("select");
+    figureTheme.setAttribute("aria-label", isZh ? "图像背景" : "Figure background");
+    fillSelect(figureTheme, [["publication-light", isZh ? "白色" : "White"], ["transparent", isZh ? "透明" : "Transparent"], ["dark", isZh ? "深色" : "Dark"]]);
+    const widthInput = el("input");
+    widthInput.type = "text"; widthInput.inputMode = "decimal"; widthInput.placeholder = "85";
+    widthInput.setAttribute("aria-label", isZh ? "图像宽度 (mm)" : "Figure width (mm)");
+    const rowsInput = el("input");
+    rowsInput.type = "text"; rowsInput.placeholder = "r0,r1";
+    rowsInput.setAttribute("aria-label", isZh ? "导出行 ID" : "Export row IDs");
+    const columnsInput = el("input");
+    columnsInput.type = "text"; columnsInput.placeholder = "1-20,35-40";
+    columnsInput.setAttribute("aria-label", isZh ? "导出匹配列" : "Export match columns");
+    const figureOptions = (): Partial<FigureSpec> => {
+      let options: Partial<FigureSpec> = { theme: figureTheme.value as FigureSpec["theme"] };
+      const width = widthInput.value.trim();
+      if (width) {
+        const widthMm = Number(width);
+        if (!Number.isFinite(widthMm) || widthMm <= 0) throw new SeqLoomError("INVALID_ARGUMENT", "Figure width must be a positive number");
+        options = { ...options, layout: { widthMm } };
+      }
+      const rows = rowsInput.value.trim();
+      if (rows) options = { ...options, rows: { mode: "ids", ids: rows.split(/[\s,]+/).filter(Boolean) } };
+      const columns = columnsInput.value.trim();
+      if (columns) {
+        const ranges: [number, number][] = columns.split(",").map((part) => {
+          const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part.trim());
+          if (!match) throw new SeqLoomError("INVALID_ARGUMENT", "Columns must be ranges such as 1-20,35-40");
+          return [Number(match[1]), Number(match[2] ?? match[1])];
+        });
+        options = { ...options, columns: { mode: "ranges", ranges } };
+      }
+      return options;
+    };
+    const showExportError = (err: unknown): void => {
+      errorBanner.textContent = err instanceof Error ? err.message : String(err);
+      errorBanner.hidden = false;
+    };
     const expRow = el("div", "sl-grid2");
     expRow.append(
       mkBtn("sl-btn", I_DL, dict.exportSvg, dict.exportSvg, () => {
-        if (controller.model) triggerDownload(new Blob([controller.exportSvg().svg], { type: "image/svg+xml" }), "seqloom-figure.svg");
+        if (!controller.model) return;
+        try {
+          triggerDownload(new Blob([controller.exportSvg(figureOptions()).svg], { type: "image/svg+xml" }), "seqloom-figure.svg");
+          errorBanner.hidden = true;
+        } catch (err) { showExportError(err); }
       }),
-      mkBtn("sl-btn", I_DL, dict.exportPng, `${dict.exportPng} (300 DPI)`, async () => {
-        if (controller.model) triggerDownload(await exportPngBlob(300), "seqloom-figure-300dpi.png");
+      mkBtn("sl-btn", I_DL, dict.exportPng, dict.exportPng, async () => {
+        if (!controller.model) return;
+        try {
+          const dpi = Number(dpiSelect.value) as 300 | 600 | 1200;
+          triggerDownload(await exportPngBlob(dpi, figureOptions()), `seqloom-figure-${dpi}dpi.png`);
+          errorBanner.hidden = true;
+        } catch (err) { showExportError(err); }
       }),
     );
-    expSec.append(expRow);
+    expSec.append(
+      mkField("PNG DPI", dpiSelect), mkField(isZh ? "背景" : "Background", figureTheme),
+      mkField(isZh ? "宽度 (mm，可选)" : "Width (mm, optional)", widthInput),
+      mkField(isZh ? "行 ID（可选）" : "Row IDs (optional)", rowsInput),
+      mkField(isZh ? "匹配列（可选）" : "Match columns (optional)", columnsInput), expRow,
+    );
     sidebar.append(expSec);
   }
 
@@ -1081,11 +1136,16 @@ export function createViewer(
     resizeObserver.observe(root);
   }
 
-  async function exportPngBlob(dpi: 300 | 600 = 300, overrides?: Partial<FigureSpec>): Promise<Blob> {
+  async function exportPngBlob(dpi: 300 | 600 | 1200 = 300, overrides?: Partial<FigureSpec>): Promise<Blob> {
+    if (dpi !== 300 && dpi !== 600 && dpi !== 1200) throw new SeqLoomError("INVALID_ARGUMENT", "PNG DPI must be 300, 600, or 1200");
     const svgRes = controller.exportSvg(overrides);
-    const scale = dpi / 96;
-    const outW = Math.min(16_384, Math.max(1, Math.round(svgRes.widthPx * scale)));
-    const outH = Math.min(16_384, Math.max(1, Math.round(svgRes.heightPx * scale)));
+    const outW = svgRes.widthMm !== undefined
+      ? Math.max(1, Math.round(svgRes.widthMm * dpi / 25.4))
+      : Math.max(1, Math.round(svgRes.widthPx * dpi / 96));
+    const outH = Math.max(1, Math.round(svgRes.heightPx / svgRes.widthPx * outW));
+    if (outW > DEFAULT_EXPORT_LIMITS.maxPngSide || outH > DEFAULT_EXPORT_LIMITS.maxPngSide || outW * outH > DEFAULT_EXPORT_LIMITS.maxPngPixels) {
+      throw new SeqLoomError("LIMIT_EXCEEDED", `PNG dimensions ${outW}×${outH} exceed export limits`);
+    }
     const url = URL.createObjectURL(new Blob([svgRes.svg], { type: "image/svg+xml" }));
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
