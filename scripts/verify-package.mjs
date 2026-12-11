@@ -13,9 +13,39 @@ const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8',
 async function checkInstalledBrowser(temp, chromePath) {
   const html = `<!doctype html><html><body><div id="a"></div><div id="b"></div><div id="c"></div><script type="module">
     import {createViewer, registerSeqLoomViewer} from '/node_modules/seqloom/dist/viewer/index.js';
+    import {parseAlignment, buildProjection} from '/node_modules/seqloom/dist/index.js';
+    import {MatrixCanvasRenderer, MonochromeGlyphAtlas, ViewportGeometry} from '/node_modules/seqloom/dist/renderer/index.js';
     import {Component, createRoot, React} from '/react-bundle.js';
     const source = '>a\\nAAAA\\n>b\\nAAAA\\n';
     try {
+      const model = parseAlignment('>a\\nAC-DEFGHIKLM\\n>b\\nAV-DEFGHIKLM\\n', {format:'fasta'});
+      const projection = buildProjection(model, {columnRanges:[[1,4],[7,12]]});
+      const viewport = new ViewportGeometry({viewportWidth:180,viewportHeight:45,cellWidth:14,cellHeight:18,dpr:2});
+      viewport.syncProjection(projection); viewport.setScroll(3, 2);
+      const contextOptions = {willReadFrequently:true};
+      for (const palette of ['clustal', 'identity']) {
+        const canvases = [document.createElement('canvas'), document.createElement('canvas')];
+        for (const canvas of canvases) {canvas.width=360; canvas.height=90;}
+        const renderers = [
+          new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, contextOptions)),
+          new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, contextOptions), true),
+        ];
+        const contexts = canvases.map((canvas) => canvas.getContext('2d', contextOptions));
+        const metrics = contexts.map((context, i) => renderers[i].render(context,
+          {model,projection,viewport,palette,referenceRow:0,backgroundColor:'#ffffff'}));
+        if (metrics[1].drawCalls >= metrics[0].drawCalls) throw Error('Software text batching did not reduce glyph draw calls');
+        const baseline = contexts[0].getImageData(0,0,360,90).data;
+        const batched = contexts[1].getImageData(0,0,360,90).data;
+        let totalDifference = 0, changedComponents = 0;
+        for (let i=0; i<baseline.length; i++) {
+          const delta = Math.abs(baseline[i]-batched[i]);
+          totalDifference += delta; if (delta > 8) changedComponents++;
+        }
+        if (totalDifference / baseline.length > 0.3 || changedComponents > baseline.length * 0.002) {
+          throw Error('Batched glyph pixels differ from atlas in ' + palette + ': ' + totalDifference + '/' + changedComponents);
+        }
+        renderers.forEach((renderer) => renderer.dispose());
+      }
       // Simulate a driver that cannot read its default canvas but can read a
       // willReadFrequently canvas. Verify the actual installed Viewer, atlas
       // and PNG exporter all use the fallback and still draw glyph pixels.
@@ -94,7 +124,7 @@ async function checkInstalledBrowser(temp, chromePath) {
       frame.src = '/csp'; document.body.append(frame);
       const cspResult = await csp; frame.remove();
       a.dispose(); b.dispose(); c.dispose(); element.remove(); URL.revokeObjectURL(blobUrl);
-      window.__packageResult = {canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
+      window.__packageResult = {softwareTextMatchesAtlas:true, canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
     } catch (e) { window.__packageResult = {error:String(e?.stack || e)}; }
   </script></body></html>`;
   const cspHtml = `<!doctype html><html><body><div id="fallback"></div><div id="auto"></div><script type="module">
@@ -128,7 +158,10 @@ async function checkInstalledBrowser(temp, chromePath) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const profile = join(temp, 'chrome-profile');
-  const chrome = spawn(chromePath, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`], {stdio:['ignore','ignore','pipe']});
+  // Give Chromium its own process group so its renderer and crash-handler
+  // children cannot keep writing the temporary profile after the parent exits.
+  const detached = process.platform !== 'win32';
+  const chrome = spawn(chromePath, ['--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--remote-debugging-port=0', `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/`], {detached, stdio:['ignore','ignore','pipe']});
   try {
     const wsUrl = await new Promise((resolve, reject) => {
       let log = '';
@@ -160,10 +193,20 @@ async function checkInstalledBrowser(temp, chromePath) {
     return result;
   } finally {
     const exited = new Promise((resolve) => { if (!chrome.pid || chrome.exitCode !== null || chrome.signalCode !== null) resolve(); else chrome.once('exit', resolve); });
-    // Let Chromium shut down its child processes before removing their profile.
-    chrome.kill('SIGTERM');
-    const graceful = await Promise.race([exited.then(() => true), new Promise((r) => setTimeout(() => r(false), 3000))]);
-    if (!graceful) { chrome.kill('SIGKILL'); await Promise.race([exited, new Promise((r) => setTimeout(r, 3000))]); }
+    const stop = (signal) => {
+      if (!chrome.pid) return;
+      try { process.kill(detached ? -chrome.pid : chrome.pid, signal); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; }
+    };
+    const waitForExit = () => new Promise((resolve) => {
+      const timer = setTimeout(resolve, 3000);
+      exited.then(() => { clearTimeout(timer); resolve(); });
+    });
+    stop('SIGTERM');
+    await waitForExit();
+    // The parent can exit before its children; terminate any group survivors.
+    stop('SIGKILL');
+    await waitForExit();
     server.close();
   }
 }

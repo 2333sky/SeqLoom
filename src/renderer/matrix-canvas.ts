@@ -1,3 +1,4 @@
+import { ALPHABET_CHARS } from "../core/alphabet.ts";
 import type { AlignmentModel } from "../core/model.ts";
 import type { PaletteName } from "../core/palettes.ts";
 import type { Projection } from "../core/projection.ts";
@@ -85,6 +86,9 @@ export class MatrixCanvasRenderer {
   #pixelU32: Uint32Array | null = null;
   #pixelW = 0;
   #pixelH = 0;
+  readonly #batchSoftwareText: boolean;
+  #textLayoutKey = "";
+  #textLayout: { font: string; spacing: string; offset: number } | null = null;
 
   // Reusable color -> flat [x, y, x, y, ...] batch map to reduce GC pressure across frames
   readonly #batches = new Map<string, number[]>();
@@ -92,8 +96,9 @@ export class MatrixCanvasRenderer {
   readonly #colStatsCache = new Map<number, ColumnStatistics>();
   #colStatsModel: AlignmentModel | null = null;
 
-  constructor(atlas?: MonochromeGlyphAtlas) {
+  constructor(atlas?: MonochromeGlyphAtlas, batchSoftwareText = false) {
     this.#atlas = atlas ?? new MonochromeGlyphAtlas();
+    this.#batchSoftwareText = batchSoftwareText;
   }
 
   get atlas(): MonochromeGlyphAtlas {
@@ -118,6 +123,78 @@ export class MatrixCanvasRenderer {
       this.#colStatsCache.set(origCol, stats);
     }
     return stats;
+  }
+
+  /** Batch adjacent monospace glyphs only when they can be placed on the same
+   * cell grid as the atlas. Gaps, contrasting tones and projection breaks start
+   * separate runs. Return null when text metrics require the atlas fallback. */
+  #renderSoftwareText(
+    ctx: Canvas2DContextLike,
+    glyphs: readonly number[],
+    cellW: number,
+    cellH: number,
+    dpr: number,
+    fontFamily: string,
+  ): number | null {
+    if (!this.#batchSoftwareText || Math.abs(cellW * dpr - Math.round(cellW * dpr)) > 0.001 ||
+        Math.abs(cellH * dpr - Math.round(cellH * dpr)) > 0.001) return null;
+    const text = ctx as unknown as CanvasRenderingContext2D;
+    if (!("letterSpacing" in text) || typeof text.measureText !== "function" || typeof text.fillText !== "function") return null;
+    const key = `${cellW}|${cellH}|${dpr}|${fontFamily}`;
+    text.save();
+    try {
+      text.textAlign = "left";
+      text.textBaseline = "middle";
+      if ("fontKerning" in text) text.fontKerning = "none";
+      if (key !== this.#textLayoutKey) {
+        this.#textLayoutKey = key;
+        this.#textLayout = null;
+        const cw = Math.round(cellW * dpr);
+        const ch = Math.round(cellH * dpr);
+        const font = `600 ${Math.max(7, Math.floor(Math.min(cw * 0.82, ch * 0.72))) / dpr}px ${fontFamily}`;
+        text.font = font;
+        text.letterSpacing = "0px";
+        const advance = text.measureText("M").width;
+        const offset = (cellW - advance) / 2;
+        if (!(advance > 0) || offset < 0) return null;
+        for (const char of ALPHABET_CHARS) {
+          const metrics = text.measureText(char);
+          if (Math.abs(metrics.width - advance) > 0.05 ||
+              !Number.isFinite(metrics.actualBoundingBoxLeft) || !Number.isFinite(metrics.actualBoundingBoxRight) ||
+              offset - metrics.actualBoundingBoxLeft < -0.01 ||
+              offset + metrics.actualBoundingBoxRight > cellW + 0.01) return null;
+        }
+        const spacing = `${cellW - advance}px`;
+        text.letterSpacing = spacing;
+        if (Math.abs((text.measureText("AAAA").width - text.measureText("AAA").width) - cellW) > 0.05) return null;
+        this.#textLayout = { font, spacing, offset };
+      }
+      const layout = this.#textLayout;
+      if (!layout) return null;
+      text.font = layout.font;
+      text.letterSpacing = layout.spacing;
+      let run = "", runX = 0, runY = 0, previousX = 0, tone = 0, gap = false, calls = 0;
+      const flush = (): void => {
+        if (!run) return;
+        text.fillStyle = tone === 0 ? "#171717" : "#f5f5f5";
+        text.globalAlpha = gap ? 0.32 : 1;
+        text.fillText(run, runX + layout.offset, runY + cellH / 2 + 0.5 / dpr);
+        run = "";
+        calls++;
+      };
+      for (let i = 0; i < glyphs.length; i += 4) {
+        const code = glyphs[i], nextTone = glyphs[i + 1], x = glyphs[i + 2], y = glyphs[i + 3];
+        const nextGap = code === 0;
+        if (run && (y !== runY || Math.abs(x - previousX - cellW) > 0.01 || nextTone !== tone || nextGap !== gap)) flush();
+        if (!run) { runX = x; runY = y; tone = nextTone; gap = nextGap; }
+        run += ALPHABET_CHARS[code] ?? "?";
+        previousX = x;
+      }
+      flush();
+      return calls;
+    } finally {
+      text.restore();
+    }
   }
 
   render(ctx: Canvas2DContextLike, opts: MatrixRenderOptions): RenderFrameMetrics {
@@ -256,18 +333,25 @@ export class MatrixCanvasRenderer {
       const gw = this.#atlas.glyphPhysicalWidth;
       const gh = this.#atlas.glyphPhysicalHeight;
       const gctx = ctx as unknown as CanvasRenderingContext2D;
-      let prevGap = false;
-      for (let k = 0; k < glyphQueue.length; k += 4) {
-        const code = glyphQueue[k];
-        const isGap = code === 0;
-        if (isGap !== prevGap) {
-          gctx.globalAlpha = isGap ? 0.32 : 1;
-          prevGap = isGap;
+      const textCalls = opts.fontFamily === undefined
+        ? this.#renderSoftwareText(ctx, glyphQueue, cellW, cellH, dpr, fontFamily)
+        : null;
+      if (textCalls !== null) {
+        drawCalls += textCalls;
+      } else {
+        let prevGap = false;
+        for (let k = 0; k < glyphQueue.length; k += 4) {
+          const code = glyphQueue[k];
+          const isGap = code === 0;
+          if (isGap !== prevGap) {
+            gctx.globalAlpha = isGap ? 0.32 : 1;
+            prevGap = isGap;
+          }
+          ctx.drawImage(atlasCanvas, code * gw, glyphQueue[k + 1] * gh, gw, gh, glyphQueue[k + 2], glyphQueue[k + 3], cellW, cellH);
+          drawCalls++;
         }
-        ctx.drawImage(atlasCanvas, code * gw, glyphQueue[k + 1] * gh, gw, gh, glyphQueue[k + 2], glyphQueue[k + 3], cellW, cellH);
-        drawCalls++;
+        if (prevGap) gctx.globalAlpha = 1;
       }
-      if (prevGap) gctx.globalAlpha = 1;
     }
 
     // Pass 3: Non-contiguous column break markers
@@ -415,6 +499,8 @@ export class MatrixCanvasRenderer {
     this.#batches.clear();
     this.#colStatsCache.clear();
     this.#colStatsModel = null;
+    this.#textLayout = null;
+    this.#textLayoutKey = "";
     this.#pixelBuffer = null;
     this.#pixelU32 = null;
   }

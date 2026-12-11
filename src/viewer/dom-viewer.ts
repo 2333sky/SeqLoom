@@ -309,7 +309,7 @@ export function createViewer(
   const disp = (a: ViewerAction) => controller.dispatch(a);
   const canvasOptions = chooseCanvasContextOptions();
   const context2d = (canvas: HTMLCanvasElement) => canvas.getContext("2d", canvasOptions);
-  const matrixRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, canvasOptions));
+  const matrixRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, canvasOptions), canvasOptions?.willReadFrequently === true);
   const overlayRenderer = new OverlayCanvasRenderer();
   const tracksRenderer = new TracksCanvasRenderer();
   const minimapRenderer = new MinimapCanvasRenderer(canvasOptions);

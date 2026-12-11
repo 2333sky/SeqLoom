@@ -20,6 +20,7 @@ if (!Number.isFinite(BENCH_DURATION_MS) || BENCH_DURATION_MS < 1000) throw new E
 const HARNESS_CODE = `
 import {
   parseAlignment,
+  buildProjection,
   createIdentityProjection,
   codeToChar,
   resolveCellColor,
@@ -142,17 +143,26 @@ async function runRealViewerRafBench(text, rows) {
   // pixels from the mounted Viewer before accepting performance measurements.
   const matrix = viewer.root.querySelector(".sl-stage canvas");
   let colors;
+  let hasDarkGlyph = false;
+  let hasColorTile = false;
   let canvasReadbackHint;
   try {
     const ctx = matrix.getContext("2d");
     canvasReadbackHint = ctx.getContextAttributes?.().willReadFrequently === true || (!defaultCanvasWorks && readbackCanvasWorks);
     const data = ctx.getImageData(0, 0, Math.min(100, matrix.width), Math.min(100, matrix.height)).data;
     colors = new Set();
-    for (let i = 0; i < data.length && colors.size < 2; i += 4) colors.add(data[i] + "," + data[i+1] + "," + data[i+2] + "," + data[i+3]);
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i], g = data[i+1], b = data[i+2], a = data[i+3];
+      if (colors.size < 2) colors.add(r + "," + g + "," + b + "," + a);
+      if (a > 200 && r < 70 && g < 70 && b < 70) hasDarkGlyph = true;
+      if (a > 200 && Math.max(r, g, b) - Math.min(r, g, b) > 20) hasColorTile = true;
+    }
   } catch (error) {
     throw new Error("Viewer canvas pixel readback failed: " + String(error) + "; probes=" + JSON.stringify(canvasProbes));
   }
-  if (colors.size < 2) throw new Error("Viewer canvas did not contain the expected painted matrix");
+  if (colors.size < 2 || !hasDarkGlyph || !hasColorTile) {
+    throw new Error("Viewer canvas did not contain expected colored tiles and glyphs");
+  }
   await probeCanvasEncoding("first-viewer");
 
   const secondHost = document.createElement("div");
@@ -308,11 +318,46 @@ async function runRealViewerRafBench(text, rows) {
   return res;
 }
 
+function verifySoftwareGlyphs() {
+  const model = parseAlignment(">a\\n-ACDEFGHIKLMNPQRSTVWYUOBZJX*\\n>b\\n-VCDEFGHIKLMNPQRSTVWYUOBZJX*\\n", {format:"fasta"});
+  const projection = buildProjection(model, {columnRanges:[[1,6],[9,19],[23,28]]});
+  const viewport = new ViewportGeometry({viewportWidth:400,viewportHeight:45,cellWidth:14,cellHeight:18,dpr:2});
+  viewport.syncProjection(projection); viewport.setScroll(3, 2);
+  const opts = {willReadFrequently:true};
+  const results = [];
+  for (const palette of ["clustal", "identity"]) {
+    const canvases = [document.createElement("canvas"), document.createElement("canvas")];
+    canvases.forEach((canvas) => { canvas.width = 800; canvas.height = 90; });
+    const contexts = canvases.map((canvas) => canvas.getContext("2d", opts));
+    const renderers = [new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, opts)),
+      new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, opts), true)];
+    const metrics = contexts.map((context, i) => renderers[i].render(context,
+      {model,projection,viewport,palette,referenceRow:0,backgroundColor:"#ffffff"}));
+    const baseline = contexts[0].getImageData(0,0,800,90).data;
+    const batched = contexts[1].getImageData(0,0,800,90).data;
+    let totalDifference = 0, changedComponents = 0;
+    for (let i = 0; i < baseline.length; i++) {
+      const delta = Math.abs(baseline[i] - batched[i]);
+      totalDifference += delta; if (delta > 8) changedComponents++;
+    }
+    const meanDifference = totalDifference / baseline.length;
+    const changedFraction = changedComponents / baseline.length;
+    if (meanDifference > 0.3 || changedFraction > 0.002) {
+      throw new Error("Batched glyph pixels differ from atlas in " + palette + ": " + meanDifference + "/" + changedFraction);
+    }
+    results.push({palette, batched:metrics[1].drawCalls < metrics[0].drawCalls, meanDifference, changedFraction});
+    renderers.forEach((renderer) => renderer.dispose());
+    canvases.forEach((canvas) => { canvas.width = canvas.height = 0; });
+  }
+  return results;
+}
+
 async function runDataset(rows, width) {
   const dataset = rows + "x" + width;
   await fetch("/__bench_phase?dataset=" + encodeURIComponent(dataset), { cache: "no-store" });
   const text = buildA3m(rows, width);
   const realViewerE2E = await runRealViewerRafBench(text, rows);
+  const softwareGlyphValidation = verifySoftwareGlyphs();
   await fetch("/__bench_phase?dataset=", { cache: "no-store" });
 
   const t0 = performance.now();
@@ -346,7 +391,7 @@ async function runDataset(rows, width) {
   svgEl.setAttribute("height", String(vh));
   document.body.appendChild(svgEl);
 
-  const renderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, contextOptions));
+  const renderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, contextOptions), contextOptions?.willReadFrequently === true);
   const overlay = new OverlayCanvasRenderer();
 
   const vp1 = new ViewportGeometry({ viewportWidth: vw, viewportHeight: vh, cellWidth: 14, cellHeight: 18, dpr });
@@ -363,7 +408,7 @@ async function runDataset(rows, width) {
     source.width = w; source.height = h;
     return source;
   }, contextOptions);
-  const htmlRenderer = new MatrixCanvasRenderer(htmlAtlas);
+  const htmlRenderer = new MatrixCanvasRenderer(htmlAtlas, contextOptions?.willReadFrequently === true);
   const backgroundOnlyRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(() => null, contextOptions));
   const drawHtmlAtlas = measureSyncDraw((i) => {
     vp1.setScroll((i * 197) % Math.max(1, vp1.maxScrollX), (i * 1733) % Math.max(1, vp1.maxScrollY));
@@ -412,6 +457,7 @@ async function runDataset(rows, width) {
     syncSummaryMs: Number(summaryMs.toFixed(1)),
     realViewerWorkerE2E: realViewerE2E,
     drawMicrobench: {
+      softwareGlyphValidation,
       canvasLod1_14x18_dpr2: drawLod1,
       canvasLod1HtmlAtlas_14x18_dpr2: drawHtmlAtlas,
       canvasLod1WithoutGlyphs_14x18_dpr2: drawWithoutGlyphs,

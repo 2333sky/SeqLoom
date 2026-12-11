@@ -176,6 +176,35 @@ test("SL-AC07 / SL-AC08: MonochromeGlyphAtlas builds once across palette switche
   renderer.dispose();
 });
 
+test("Software text batches preserve gaps, row boundaries and non-contiguous columns", () => {
+  const model = parseAlignment(">first\nAC-DEFGHI\n>second\nAC-DEFGHI", { format: "fasta" });
+  const projection = buildProjection(model, { columnRanges: [[1, 4], [7, 9]] });
+  const viewport = new ViewportGeometry({ viewportWidth: 180, viewportHeight: 40, cellWidth: 14, cellHeight: 18, dpr: 1 });
+  viewport.syncProjection(projection);
+  const atlas = new MonochromeGlyphAtlas(createMockCanvasFactory());
+  const renderer = new MatrixCanvasRenderer(atlas, true);
+  const { ctx, ops } = createMockCtx();
+  const runs = [];
+  ctx.letterSpacing = "0px";
+  ctx.globalAlpha = 1;
+  ctx.measureText = (value) => ({
+    width: value.length * (6 + parseFloat(ctx.letterSpacing)),
+    actualBoundingBoxLeft: 0, actualBoundingBoxRight: 6,
+  });
+  ctx.fillText = (value, x, y) => runs.push({value, x, y, alpha:ctx.globalAlpha});
+  renderer.render(ctx, { model, projection, viewport, palette:"clustal", referenceRow:0 });
+  assert.equal(ops.drawImages, 0, "eligible software rendering should batch glyphs");
+  assert.deepEqual(runs.map((run) => run.value), ["AC", "-", "D", "GHI", "AC", "-", "D", "GHI"]);
+  assert.deepEqual(runs.map((run) => run.alpha), [1, 0.32, 1, 1, 1, 0.32, 1, 1]);
+  for (const [i, visibleCol] of [0, 2, 3, 4].entries()) {
+    assert.equal(runs[i].x, viewport.colToViewportX(visibleCol) + 4);
+  }
+  const fallback = createMockCtx();
+  renderer.render(fallback.ctx, { model, projection, viewport, palette:"clustal", referenceRow:0 });
+  assert.equal(fallback.ops.drawImages, 14, "unsupported text spacing must use the glyph atlas");
+  renderer.dispose();
+});
+
 test("SL-AC07: OverlayCanvasRenderer renders selection, insertion boundary, hover, and focus independently + Minimap sync", () => {
   const model = parseAlignment(">r0\nACDEFG\n>r1\nACgggDEFG", { format: "a3m" });
   const proj = createIdentityProjection(model);
