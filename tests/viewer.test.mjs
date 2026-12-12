@@ -488,6 +488,28 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
         side.selectedIndex=1;
         side.dispatchEvent(new Event("change"));
         const moved=!!root.querySelector(".sl-side-stack .sl-column-filter");
+        const project=page("Project").querySelector(".sl-project");
+        const originalClick=HTMLAnchorElement.prototype.click;
+        let download;
+        HTMLAnchorElement.prototype.click=function(){download=fetch(this.href).then(r=>r.blob())};
+        try {
+          press(project,"Save project");
+          for(let i=0;!download&&i<100;i++)await new Promise(r=>setTimeout(r,10));
+          if(!download)throw Error(project.querySelector("output").textContent);
+        } finally { HTMLAnchorElement.prototype.click=originalClick; }
+        const file=new File([await download],"analysis.seqloom");
+        press(layout,"Reset layout");
+        await viewer.controller.load(">x"+String.fromCharCode(10)+"AAAA",{format:"fasta"});
+        f.querySelectorAll("input")[1].value="changed";
+        const transfer=new DataTransfer();
+        transfer.items.add(file);
+        root.dispatchEvent(new DragEvent("drop",{dataTransfer:transfer,bubbles:true,cancelable:true}));
+        const status=project.querySelector("output");
+        for(let i=0;!status.textContent.includes("Restored")&&i<150;i++)await new Promise(r=>setTimeout(r,10));
+        if(!status.textContent.includes("Restored")||!viewer.controller.externalTracks.some(t=>t.id==="notes")||
+           !root.querySelector(".sl-side-stack .sl-column-filter")||
+           f.querySelectorAll("input")[1].value!=="Panel audit"||
+           [...viewer.controller.projection.visibleCols].join(",")!=="2,3,4,8")throw Error("Project restore: "+status.textContent);
         press(layout,"Reset layout");
         press(s,"Reset columns");
         viewer.dispatch({type:"track.remove",trackId:"notes"});

@@ -1,6 +1,6 @@
 # Issue #2 stabilization status
 
-This document records the scope of the current stabilization work. It is not a release certification and does not close Issue #2.
+This document records the alpha acceptance evidence and its limits. Public distribution remains a separate release decision.
 
 ## Implemented and exercised
 
@@ -16,8 +16,9 @@ This document records the scope of the current stabilization work. It is not a r
 - Studio exposes optional insertion tracks and publication export controls. Scalar line tracks are not joined across filtered or missing columns; SVG marker labels are escaped and retained. Programmatic scrolling repaints without resetting canvas dimensions and rebuilding layout; bounded logo and ClustalX statistics caches avoid repeating full-alignment calculations for recently visible columns. Tests check cache invalidation and eviction, selection, inspector and zoom updates.
 - The revised gzip audit keeps the Viewer as one full bundle under 50 KiB and the renderer under 15 KiB. The separately loaded Worker and optional native PNG dependency are reported separately.
 
-## Open release gates
+## Alpha acceptance and distribution limits
 
-- Repeat the benchmark with hardware-backed Safari where available, and test the actual target WKWebView and representative physical devices, including high-DPR rendering. Chromium process-tree RSS sums shared pages and is sampled, not a unique physical-memory peak; Safari process memory and Long Tasks are not measured by this collector.
-- Studio imports validated TrackSpec JSON and [documented TSV](studio-workflows.md). Native DSSP or structure files require conversion. The historical Pi-MSA comparison was removed from scope by the maintainer.
-- Verify further bundler/CSP and operating-system combinations, especially non-Chromium Worker behavior. The package remains private and the registry name has not been confirmed; neither publication nor release status is implied.
+- [Physical Mac measurements](benchmarks/2026-12-12-macos.md) cover Safari, a native WKWebView host and Chrome. WebKit does not expose Long Tasks here. Only Chrome process-tree RSS was sampled. No claim is made for mobile devices, other host configurations or a specific GPU backend.
+- Studio imports validated TrackSpec JSON and [documented TSV](studio-workflows.md). Native DSSP or structure files require conversion. The maintainer excluded historical Pi-MSA comparisons.
+- The installed tarball test exercises Worker variants and strict CSP in Chromium. Test further OS, CSP and bundler combinations in the embedding application. On 2026-12-12 the public registry returned HTTP 404 for `seqloom`. This does not reserve the name. The package remains private. Recheck ownership and distribution configuration before publishing.
+- The alpha budget follows the revised Viewer limit of 50 KiB gzip documented in #4 and #5. ZIP support is bundled in Studio and excluded from the Viewer entry point. [Project files](projects.md) have separate input limits.

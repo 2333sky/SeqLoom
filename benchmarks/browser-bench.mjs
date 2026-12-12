@@ -13,7 +13,7 @@ import * as esbuild from "esbuild";
 import { runSafariBenchmark } from "./safari-runner.mjs";
 
 const ROOT = resolve(import.meta.dirname, "..");
-const BROWSER = process.argv.includes("--safari") ? "Safari" : "Chromium";
+const BROWSER = process.argv.includes("--local-safari") ? "Local Safari" : process.argv.includes("--wkwebview") ? "WKWebView" : process.argv.includes("--safari") ? "Safari" : "Chromium";
 const BENCH_DURATION_MS = Number(process.env.SEQLOOM_BENCH_DURATION_MS ?? 10000);
 if (!Number.isFinite(BENCH_DURATION_MS) || BENCH_DURATION_MS < 1000) throw new Error("SEQLOOM_BENCH_DURATION_MS must be at least 1000");
 
@@ -525,10 +525,10 @@ window.__runBench = async () => {
 };
 `;
 
-/** Sample Linux browser + child RSS, including renderers that host Web Workers.
+/** Sample Chromium + child RSS, including renderers that host Web Workers.
  * RSS is summed across processes and may count shared pages more than once. */
 function sampleProcessTree(rootPid, includePss = false) {
-  if (process.platform !== "linux" || !rootPid) return null;
+  if (!["darwin","linux"].includes(process.platform) || !rootPid) return null;
   const output = spawnSync("ps", ["-e", "-o", "pid=,ppid=,rss="], { encoding: "utf8" });
   if (output.status !== 0) return null;
   const processes = output.stdout.trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number));
@@ -543,7 +543,7 @@ function sampleProcessTree(rootPid, includePss = false) {
   const included = processes.filter(([pid]) => descendants.has(pid));
   if (!included.some(([pid]) => pid === rootPid)) return null;
   let pssKiB = null;
-  if (includePss) {
+  if (includePss && process.platform === "linux") {
     try {
       pssKiB = included.reduce((sum, [pid]) => {
         const match = /^Pss:\s+(\d+)\s+kB$/m.exec(readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"));
@@ -710,7 +710,16 @@ async function runBrowserBenchmark() {
       phaseSamples.set(key, phase);
     }
   };
+  const channel = crypto.randomUUID();
+  let finish;
+  const response = new Promise(resolve => { finish = resolve; });
   const server = createServer((req, res) => {
+    if (BROWSER === "Local Safari" && req.url === "/" + channel && req.method === "POST") {
+      let json = "";
+      req.on("data", chunk => { if (json.length < 65536) json += chunk; });
+      req.on("end", () => { res.end("OK"); finish(json); });
+      return;
+    }
     if (req.url === "/__fixture/pfam") {
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
       res.end(readFileSync(resolve(ROOT, "tests/fixtures/biopython/pfam2.seed.txt")));
@@ -729,7 +738,11 @@ async function runBrowserBenchmark() {
       res.writeHead(204); res.end(); return;
     }
     res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    res.end(html);
+    res.end(BROWSER === "Local Safari" && req.url === "/" + channel
+      ? html + `<script>window.__runBench().catch(e=>({error:String(e)})).then(async results=>{
+        await fetch(location.pathname,{method:"POST",body:JSON.stringify(results)});
+        document.body.textContent="SeqLoom benchmark complete. You can close this tab.";
+      })</script>` : html);
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address();
@@ -737,7 +750,40 @@ async function runBrowserBenchmark() {
 
   const sampler = setInterval(sample, 250);
   try {
-    const results = BROWSER === "Safari"
+    const results = BROWSER === "Local Safari"
+      ? await (async () => {
+          if (spawnSync("open", ["-a", "Safari", url + channel]).status !== 0) throw Error("Cannot open Safari");
+          let timer;
+          try {
+            const result = JSON.parse(await Promise.race([response, new Promise((_, reject) => {
+              timer = setTimeout(() => reject(Error("Safari timeout")), 240000);
+            })]));
+            if (!Array.isArray(result)) throw Error(result.error);
+            return result;
+          } finally { clearTimeout(timer); }
+        })()
+      : BROWSER === "WKWebView"
+      ? await new Promise((resolveResults, reject) => {
+          const temp = mkdtempSync(join(tmpdir(), "seqloom-wk-"));
+          const executable = join(temp, "bench");
+          const build = spawnSync("clang", ["-fobjc-arc", "-framework", "Cocoa", "-framework", "WebKit",
+            resolve(ROOT, "benchmarks/wkwebview.m"), "-o", executable], { stdio: "inherit" });
+          if (build.status !== 0) {
+            rmSync(temp, { recursive: true, force: true });
+            return reject(Error("WKWebView build failed"));
+          }
+          const runner = spawn(executable, [url], { timeout: 300000 });
+          let body = "";
+          runner.stdout.on("data", chunk => { body += chunk; });
+          runner.stderr.pipe(process.stderr);
+          runner.on("error", reject);
+          runner.on("close", code => {
+            rmSync(temp, { recursive: true, force: true });
+            if (code !== 0) return reject(Error("WKWebView exited " + code));
+            try { resolveResults(JSON.parse(body)); } catch (error) { reject(error); }
+          });
+        })
+      : BROWSER === "Safari"
       ? await runSafariBenchmark(url)
       : await runChromiumBenchmark(url, (child) => { chrome = child; });
     for (const result of results) {
