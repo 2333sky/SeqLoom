@@ -111,6 +111,7 @@ export type ViewerAction =
   | { readonly type: "setSort"; readonly sort: RowSortMode }
   | { readonly type: "setFilter"; readonly filter: ViewerFilterState }
   | { readonly type: "setZoom"; readonly cellWidth: number; readonly cellHeight?: number }
+  | { readonly type: "zoomAt"; readonly factor: number; readonly x: number; readonly y: number }
   | { readonly type: "setScroll"; readonly x: number; readonly y: number }
   | {
       readonly type: "selection.set";

@@ -72,6 +72,9 @@ export interface ControllerOptions {
 
 type BuiltInTrackId = "logo" | "conservation" | "coverage" | "insertion";
 
+// Keep the canonical arrays private. Each view receives its own transferable snapshot.
+const summaries = new WeakMap<AlignmentModel, CompactColumnSummary>();
+
 /**
  * Pure, DOM-free ViewerController owning reactive ViewState, ViewportGeometry,
  * Projection, Tracks, Selection, Keyboard Navigation, and ViewState@1 persistence.
@@ -252,13 +255,12 @@ export class ViewerController {
     }
   }
 
-  #rebuildProjection(): void {
+  #rebuildProjection(f = this.#filter): void {
     if (!this.#model) {
       this.#projection = null;
       this.viewport.setDimensions(0, 0, []);
       return;
     }
-    const f = this.#filter;
     const hasFilter =
       this.#sort !== "original" ||
       f.nameQuery !== undefined ||
@@ -298,10 +300,13 @@ export class ViewerController {
       let minimap: MinimapBitmap | null;
       let refZeroStats: CompactReferenceStats | null = null;
 
+      const requestedPalette = this.#palette;
       if (source instanceof AlignmentModel) {
         model = source;
         this.#borrowedModel = true;
-        summary = computeCompactColumnSummary(model);
+        const cached = summaries.get(model) ?? computeCompactColumnSummary(model);
+        summaries.set(model, cached);
+        summary = structuredClone(cached);
         minimap = computeMinimapBitmap(model, null, 220, 100, this.#palette);
       } else {
         this.#borrowedModel = false;
@@ -316,13 +321,14 @@ export class ViewerController {
         }
         model = loaded.model;
         summary = loaded.summary;
+        if (summary) summaries.set(model, structuredClone(summary));
         minimap = loaded.minimap;
         refZeroStats = loaded.refZeroStats;
       }
 
       this.#model = model;
       this.#summary = summary;
-      this.#minimap = minimap;
+      this.#minimap = requestedPalette === this.#palette ? minimap : null;
       this.#refStats = refZeroStats;
       this.#referenceRow = 0;
       this.#selection = null;
@@ -332,7 +338,10 @@ export class ViewerController {
       this.#filter = {};
       this.#sort = "original";
 
-      this.#rebuildProjection();
+      // The initial view always uses the original row and column order.
+      this.#projection = createIdentityProjection(model);
+      this.viewport.syncProjection(this.#projection);
+      if (!this.#minimap) this.#refreshMinimap();
       this.viewport.setScroll(0, 0);
       this.#loading = false;
 
@@ -484,13 +493,17 @@ export class ViewerController {
         return this.#emitView("sort");
 
       case "setFilter":
+        this.#rebuildProjection(action.filter);
         this.#filter = { ...action.filter };
-        this.#rebuildProjection();
         return this.#emitView("filter");
 
       case "setZoom":
         this.#setZoomValues(action.cellWidth, action.cellHeight);
         this.viewport.clampScroll();
+        return this.#emitView("zoom");
+
+      case "zoomAt":
+        this.viewport.zoomAt(action.factor, action.factor, action.x, action.y);
         return this.#emitView("zoom");
 
       case "setScroll":
@@ -802,10 +815,7 @@ export class ViewerController {
           mode: "ids",
           ids: Array.from(this.#projection.visibleRows, (r) => this.#model!.rows[r].id),
         },
-        columns:
-          this.#filter.columnRanges !== undefined
-            ? { mode: "ranges", ranges: this.#filter.columnRanges }
-            : { mode: "all" },
+        columns: visibleColumns(this.#projection, this.#model.width),
         referenceRowId: this.referenceRowId ?? undefined,
         palette: this.#palette,
         tracks: trackOrder,
@@ -852,4 +862,18 @@ function validateSelectionTarget(model: AlignmentModel, sel: SelectionTarget): s
     default:
       return "Unknown selection target kind";
   }
+}
+
+/** Projection breaks are indices of the first visible column after each gap. */
+function visibleColumns({ visibleCols, columnBreaks }: Projection, width: number): FigureSpec["columns"] {
+  const length = visibleCols.length;
+  if (length === width) return { mode: "all" };
+  const ranges: [number, number][] = [];
+  let start = 0;
+  for (const end of columnBreaks) {
+    ranges.push([visibleCols[start], visibleCols[end - 1]]);
+    start = end;
+  }
+  if (start < length) ranges.push([visibleCols[start], visibleCols[length - 1]]);
+  return { mode: "ranges", ranges };
 }

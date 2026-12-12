@@ -19,5 +19,5 @@ This document records the scope of the current stabilization work. It is not a r
 ## Open release gates
 
 - Repeat the benchmark with hardware-backed Safari where available, and test the actual target WKWebView and representative physical devices, including high-DPR rendering. Chromium process-tree RSS sums shared pages and is sampled, not a unique physical-memory peak; Safari process memory and Long Tasks are not measured by this collector.
-- Compare with the original Pi-MSA v1.2 fixtures and reference outputs, which were not available here. The standalone Studio does not yet import external DSSP/pLDDT/TSV/text annotation files directly; use validated TrackSpec data through the SDK or CLI `--tracks`. The panel's row/column fields are explicit export ranges, not an automatic export of the current cell selection.
+- The standalone Studio does not yet import external DSSP/pLDDT/TSV/text annotation files directly; use validated TrackSpec data through the SDK or CLI `--tracks`. The panel's row/column fields are explicit export ranges, not an automatic export of the current cell selection.
 - Verify further bundler/CSP and operating-system combinations, especially non-Chromium Worker behavior. The package remains private and the registry name has not been confirmed; neither publication nor release status is implied.

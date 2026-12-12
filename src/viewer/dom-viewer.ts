@@ -1,3 +1,5 @@
+import { createMatrixSurface, chooseCanvasContextOptions, sizeCanvas } from "./matrix-surface.ts";
+import { mountColumnFilter, parseColumnRanges } from "./column-filter.ts";
 import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
 import { projectTrack } from "../core/tracks.ts";
@@ -5,10 +7,8 @@ import { SeqLoomError } from "../core/errors.ts";
 import { DEFAULT_EXPORT_LIMITS, type FigureSpec } from "../export/figure-spec.ts";
 import { injectPngPhysChunk } from "../export/png.ts";
 import type { SvgExportResult } from "../export/svg.ts";
-import { MatrixCanvasRenderer, mixTileHex } from "../renderer/matrix-canvas.ts";
-import { MonochromeGlyphAtlas } from "../renderer/glyph-atlas.ts";
+import { mixTileHex } from "../renderer/matrix-canvas.ts";
 import { MinimapCanvasRenderer, minimapPointToScroll } from "../renderer/minimap-canvas.ts";
-import { OverlayCanvasRenderer } from "../renderer/overlay-canvas.ts";
 import { TracksCanvasRenderer, type TrackBandRenderSpec } from "../renderer/tracks-canvas.ts";
 import type { WorkerPortLike } from "../worker/protocol.ts";
 import { ViewerController } from "./controller.ts";
@@ -55,17 +55,6 @@ const SORTS: readonly [RowSortMode, string][] = [
   ["coverage-desc", "Coverage (high first)"],
   ["name-asc", "Name (A to Z)"],
 ];
-
-const KEY_MOVES: Record<string, readonly [number, number]> = {
-  ArrowRight: [0, 1],
-  ArrowLeft: [0, -1],
-  ArrowDown: [1, 0],
-  ArrowUp: [-1, 0],
-  PageDown: [15, 0],
-  PageUp: [-15, 0],
-  Home: [0, -1e5],
-  End: [0, 1e5],
-};
 
 // Crisp integer-grid 16x16 linear SVG icons (zero external assets)
 const TRAY = "M3 11v2h10v-2M8 3v6";
@@ -121,6 +110,7 @@ const VIEWER_STYLES =
   `.sl-body,.sl-matrix{flex:1;min-height:0;display:flex;position:relative;overflow:hidden}` +
   `.sl-sidebar,.sl-inspector{flex-shrink:0;padding:10px 12px 12px;overflow-y:auto;gap:10px}.sl-sidebar{width:236px}.sl-inspector{width:280px;user-select:text}` +
   `.sl-card{background:var(--c);border-radius:12px;padding:12px;box-shadow:var(--sc)}` +
+  `.sl-column-filter .sl-row{gap:4px;flex-wrap:wrap}.sl-column-filter output{margin-left:auto}` +
   `.sl-sidebar section{gap:10px}.sl-sidebar h3,.sl-stitle{margin:0;font-size:12px;font-weight:600;letter-spacing:-.01em}.sl-sidebar .sl-col{gap:4px}.sl-sidebar label{font-size:11.5px;font-weight:500;color:var(--sl-muted)}.sl-sidebar select,.sl-sidebar input[type=text]{width:100%}` +
   `.sl-check{justify-content:space-between;gap:8px;height:28px;padding:0 2px;cursor:pointer;font-size:12.5px!important;font-weight:400!important;color:var(--sl-text)!important}` +
   `.sl-check input{appearance:none;position:relative;width:32px;height:18px;margin:0;border-radius:999px;background:var(--sw);cursor:pointer;flex-shrink:0;transition:background .22s var(--e)}` +
@@ -193,45 +183,6 @@ function mkField(label: string, control: HTMLElement): HTMLDivElement {
   const f = el("div", "sl-col");
   f.append(el("label", "", label), control);
   return f;
-}
-
-function sizeCanvas(c: HTMLCanvasElement, w: number, h: number, dpr: number, setStyle = true): void {
-  const physicalWidth = Math.round(w * dpr);
-  const physicalHeight = Math.round(h * dpr);
-  // Reassigning either dimension clears the canvas and resets the context even
-  // when the value is unchanged. Avoid that expensive work on routine updates.
-  if (c.width !== physicalWidth) c.width = physicalWidth;
-  if (c.height !== physicalHeight) c.height = physicalHeight;
-  if (setStyle) {
-    c.style.width = `${w}px`;
-    c.style.height = `${h}px`;
-  }
-}
-
-/** Some virtual GPU drivers cannot read or encode an accelerated 2D canvas.
- * Switch only when a normal 1-pixel canvas fails and the readback hint works.
- * If neither is readable (for example, privacy restrictions), retain defaults.
- */
-function chooseCanvasContextOptions(): CanvasRenderingContext2DSettings | undefined {
-  const readable = (options?: CanvasRenderingContext2DSettings): boolean => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    try {
-      const context = canvas.getContext("2d", options);
-      if (!context) return false;
-      context.fillStyle = "#ff0000";
-      context.fillRect(0, 0, 1, 1);
-      const pixel = context.getImageData(0, 0, 1, 1).data;
-      return pixel[0] === 255 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 255;
-    } catch {
-      return false;
-    } finally {
-      canvas.width = canvas.height = 0;
-    }
-  };
-  if (readable()) return undefined;
-  const readback = { willReadFrequently: true };
-  return readable(readback) ? readback : undefined;
 }
 
 function fillSelect(sel: HTMLSelectElement, entries: readonly (readonly [string, string])[]): void {
@@ -309,8 +260,6 @@ export function createViewer(
   const disp = (a: ViewerAction) => controller.dispatch(a);
   const canvasOptions = chooseCanvasContextOptions();
   const context2d = (canvas: HTMLCanvasElement) => canvas.getContext("2d", canvasOptions);
-  const matrixRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, canvasOptions), canvasOptions?.willReadFrequently === true);
-  const overlayRenderer = new OverlayCanvasRenderer();
   const tracksRenderer = new TracksCanvasRenderer();
   const minimapRenderer = new MinimapCanvasRenderer(canvasOptions);
 
@@ -412,6 +361,8 @@ export function createViewer(
     mkField(dict.reference, refSelect),
   );
 
+  const columnFilter = mountColumnFilter(filterSec, { controller, locale: options.locale });
+
   const trackLabels: Record<string, string> = {
     logo: isZh ? "序列 Logo" : "Sequence Logo",
     conservation: dict.conservation,
@@ -471,11 +422,7 @@ export function createViewer(
       if (rows) options = { ...options, rows: { mode: "ids", ids: rows.split(/[\s,]+/).filter(Boolean) } };
       const columns = columnsInput.value.trim();
       if (columns) {
-        const ranges: [number, number][] = columns.split(",").map((part) => {
-          const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part.trim());
-          if (!match) throw new SeqLoomError("INVALID_ARGUMENT", "Columns must be ranges such as 1-20,35-40");
-          return [Number(match[1]), Number(match[2] ?? match[1])];
-        });
+        const ranges = parseColumnRanges(columns, controller.model!.width);
         options = { ...options, columns: { mode: "ranges", ranges } };
       }
       return options;
@@ -536,16 +483,11 @@ export function createViewer(
   const seqNamesWrap = el("div", "sl-gutter");
   seqNamesWrap.append(seqNamesCanvas);
 
-  const stage = el("div", "sl-stage");
-  stage.tabIndex = 0;
-  stage.setAttribute("role", "grid");
-  stage.setAttribute("aria-label", "Multiple Sequence Alignment Matrix");
-
-  const matrixCanvas = el("canvas");
-  const overlayCanvas = el("canvas");
   const emptyPrompt = el("div", "sl-col sl-muted sl-empty");
   emptyPrompt.append(el("strong", "", dict.noAlignment), el("span", "", dict.dropPrompt));
-  stage.append(matrixCanvas, overlayCanvas, emptyPrompt);
+  const surface = createMatrixSurface(document, controller, canvasOptions, () => scheduleRender(false, true, false));
+  const stage = surface.stage;
+  stage.append(emptyPrompt);
   matrixRow.append(seqNamesWrap, stage);
 
   const statusBar = el("div", "sl-row sl-muted sl-status");
@@ -657,8 +599,7 @@ export function createViewer(
     const needsOverview = Boolean(controller.model && (vp.totalWidth > vw + 2 || vp.totalHeight > vh + 2));
     minimapBar.hidden = !features.minimap || !needsOverview;
 
-    sizeCanvas(matrixCanvas, vw, vh, dpr, false);
-    sizeCanvas(overlayCanvas, vw, vh, dpr, false);
+    surface.resize();
     sizeCanvas(seqNamesCanvas, GUTTER_W, vh, dpr);
     sizeCanvas(rulerCanvas, vw, RULER_H, dpr);
 
@@ -991,20 +932,7 @@ export function createViewer(
 
     const needChrome = dirtyMatrix || dirtyOverlay;
     if (dirtyMatrix) {
-      const mctx = context2d(matrixCanvas);
-      if (mctx) {
-        matrixRenderer.render(mctx, {
-          model,
-          projection: proj,
-          viewport: vp,
-          palette: controller.palette,
-          referenceRow: controller.referenceRow,
-          summary: controller.summary,
-          backgroundColor: c[0],
-          isDark,
-        });
-      }
-
+      surface.paint(c[0], isDark);
       const bands = getActiveTrackBands();
       if (bands.length > 0) {
         const tctx = context2d(tracksCanvas);
@@ -1033,16 +961,7 @@ export function createViewer(
     }
 
     if (dirtyOverlay) {
-      const octx = context2d(overlayCanvas);
-      if (octx) {
-        overlayRenderer.render(
-          octx,
-          vp,
-          proj,
-          { selection: controller.selection, focusedCell: controller.focusedCell, hoveredCell: controller.hoveredCell },
-          { selectionStroke: c[6], selectionFill: c[8], hoverFill: c[9], focusStroke: c[2], insertionStroke: c[11] },
-        );
-      }
+      surface.overlay({ selectionStroke: c[6], selectionFill: c[8], hoverFill: c[9], focusStroke: c[2], insertionStroke: c[11] });
       updateStatusBar();
       dirtyOverlay = false;
     }
@@ -1055,70 +974,12 @@ export function createViewer(
     }
   }
 
-  const hitAt = (e: MouseEvent) => {
-    if (!controller.model || !controller.projection) return null;
-    const rect = stage.getBoundingClientRect();
-    return vp.pointToCell(e.clientX - rect.left, e.clientY - rect.top, controller.model, controller.projection);
-  };
-
   tracksCanvas.addEventListener("click", (e) => {
     if (!controller.model || !controller.projection) return;
     const hit = vp.pointToCell(e.clientX - tracksCanvas.getBoundingClientRect().left, 0, controller.model, controller.projection);
     if (!hit) return;
     const r = controller.selection?.kind === "cell" ? controller.selection.origRow : controller.referenceRow;
     controller.selectFromUser({ kind: "cell", origRow: r, column: hit.origCol });
-  });
-
-  stage.addEventListener(
-    "wheel",
-    (e) => {
-      if (!controller.model) return;
-      e.preventDefault();
-      if (e.ctrlKey || e.metaKey) {
-        const rect = stage.getBoundingClientRect();
-        const f = e.deltaY < 0 ? 1.15 : 0.87;
-        vp.zoomAt(f, f, e.clientX - rect.left, e.clientY - rect.top);
-        updateZoom();
-        syncCanvasSizes();
-      } else {
-        vp.setScroll(vp.scrollX + e.deltaX, vp.scrollY + e.deltaY);
-      }
-      scheduleRender(true, true, false);
-    },
-    { passive: false },
-  );
-
-  stage.addEventListener("mousemove", (e) => {
-    const hit = hitAt(e);
-    if (!controller.model) return;
-    controller.setHoveredCell(hit ? { visibleRow: hit.visibleRow, visibleCol: hit.visibleCol } : null);
-    scheduleRender(false, true, false);
-  });
-
-  stage.addEventListener("mouseleave", () => {
-    controller.setHoveredCell(null);
-    scheduleRender(false, true, false);
-  });
-
-  stage.addEventListener("click", (e) => {
-    const hit = hitAt(e);
-    if (!hit) return;
-    stage.focus();
-    controller.selectFromUser({ kind: "cell", origRow: hit.origRow, column: hit.origCol });
-  });
-
-  stage.addEventListener("keydown", (e) => {
-    if (!controller.model) return;
-    if (e.key === "Escape") {
-      e.preventDefault();
-      controller.selectFromUser(null);
-      return;
-    }
-    const d = KEY_MOVES[e.key];
-    if (d) {
-      e.preventDefault();
-      controller.moveFocus(d[0], d[1]);
-    }
   });
 
   let draggingMinimap = false;
@@ -1252,7 +1113,8 @@ export function createViewer(
       window.removeEventListener("mousemove", onWindowMove);
       window.removeEventListener("mouseup", onWindowUp);
       unsub();
-      matrixRenderer.dispose();
+      columnFilter.dispose();
+      surface.dispose();
       minimapRenderer.dispose();
       tracksRenderer.dispose();
       controller.dispose();

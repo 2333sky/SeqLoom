@@ -205,6 +205,51 @@ MCP is optional: non-MCP harnesses can use the CLI or ESM API. These file-based 
 
 **Security boundary:** The MCP server enforces configured read/write directory restrictions and atomic output commits. These are application-level controls, not a replacement for OS/container isolation in untrusted or multi-tenant environments. Stdio accepts up to four concurrent tool calls and 32 queued calls. Cancellation is processed independently of the queue and is checked during file reads, around synchronous computation, and before output commit. Synchronous JavaScript and the atomic commit cannot be interrupted mid-operation; cancellation received after the commit is too late to undo the file. Slow stream producers should support cancellation for prompt resource cleanup. Input defaults include a 512 MiB raw and decompressed limit and a 16 Mi-character maximum A3M/FASTA line.
 
+### Embed just the column filter
+
+The experimental `seqloom/headless` entry provides a controller without mounting the Viewer. The `seqloom/components` entry provides the same column control used by Studio. Supply a container such as `<div id="columns"></div>`. Standalone controls use native HTML and inherit host styling.
+
+```ts
+import { ViewerController } from "seqloom/headless";
+import { mountColumnFilter } from "seqloom/components";
+
+const controller = new ViewerController();
+const filter = mountColumnFilter(document.getElementById("columns")!, { controller });
+await controller.load(">a\nACDEFG\n>b\nA-D-FG\n", { format: "fasta" });
+controller.dispatch({ type: "setFilter", filter: { maxGapFraction: 0 } });
+console.log(controller.exportSvg().metadata.renderedColumns); // 4
+
+// On host unmount
+filter.dispose();
+controller.dispose();
+```
+
+With an existing Viewer, pass `viewer.controller` and let the Viewer own its lifetime. Each control removes only its own DOM and subscription. The controller synchronizes applied filters across controls. Enter or Apply commits both fields. Reset clears both column conditions and preserves row filters. Use 1-based inclusive ranges such as `2-4,8,12-14`. Overlaps count once, in alignment order. The maximum gap fraction uses all original rows and includes the threshold. Empty results cannot be exported unless an explicit override supplies a nonempty range.
+
+### Embed a matrix and a separate filter
+
+Use one controller per matrix. Give the matrix host an explicit height and width. The matrix owns its canvases and viewport sizing. The host owns the controller. The two containers below can be anywhere in the same document.
+
+```ts
+import { ViewerController } from "seqloom/headless";
+import { mountColumnFilter } from "seqloom/components";
+import { mountAlignmentMatrix } from "seqloom/matrix";
+
+const controller = new ViewerController();
+const matrix = mountAlignmentMatrix(document.getElementById("matrix")!, { controller });
+const filter = mountColumnFilter(document.getElementById("filters")!, { controller });
+await controller.load(">a\nACDEFG\n>b\nA-D-FG\n", { format: "fasta" });
+
+// On unmount
+matrix.dispose();
+filter.dispose();
+controller.dispose();
+```
+
+The experimental matrix entry supports wheel scrolling, Ctrl or Cmd with wheel to zoom, cell selection and keyboard navigation. Its resize observer handles changes in host size. Call `matrix.resize()` for a manual refresh. A full Viewer already owns a matrix. To create a second independent view, load the same model into another controller. Keep the model's buffers live until all views have finished using it.
+
+Run `npm run build:studio` and open `dist/studio/shared-views.html` for an offline example. [Example source](examples/shared-views.ts) shows two controllers sharing one synthetic alignment. The second starts with a disjoint column filter.
+
 ## Scientific model
 
 ### Supported inputs
@@ -299,6 +344,7 @@ npm run build:studio
 npm test
 npm run test:package
 npm run bench:bundle
+npm run bench:shared
 npm run bench:browser
 npm run bench:safari # macOS with Safari Remote Automation enabled
 ```
@@ -327,7 +373,7 @@ SeqLoom is an independent Alpha-stage project evolving from Pi-MSA Studio.
 | --- | --- |
 | Four parsers, typed alignment model, buffer ownership and identity-aware coordinates | Biological validation of chain metadata and broader real-data regression |
 | Worker-backed Canvas Viewer, standalone Studio and SDK | Verified Safari/WKWebView and physical-device benchmarks, full memory accounting and cross-host regression |
-| Vector SVG and high-resolution PNG export | Legacy Studio feature and real-data figure regression |
+| Vector SVG and high-resolution PNG export | Real-data figure regression and annotation import |
 | Stateless CLI, bounded MCP stdio and independent installation checks | Shared-directory OS isolation, target-browser acceptance and remaining release gates |
 
 Follow [Issue #2 — stabilization and host-agnostic SDK release gates](https://github.com/2333sky/SeqLoom/issues/2) for the outstanding work. A green CI is not equivalent to a completed production release.

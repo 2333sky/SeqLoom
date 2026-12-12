@@ -202,6 +202,7 @@ export class AlignmentModel {
   readonly #seqIdentityCache = new Map<number, SequenceIdentity>();
   #coordCacheBytes = 0;
   #moved = false;
+  #gapCounts?: Uint32Array;
 
   /** Takes ownership of data's ArrayBuffers, detaching the caller's views without copying the matrix. */
   constructor(data: TransferableAlignmentData, coordCacheCapacity = DEFAULT_COORD_LRU_CAPACITY) {
@@ -310,6 +311,23 @@ export class AlignmentModel {
     if (!Number.isInteger(column) || column < 1 || column > this.width) {
       throw new RangeError(`Invalid 1-based match column: ${column}`);
     }
+  }
+
+  /** Exact count across all original rows. A stop symbol is not a gap. */
+  gapCount(column: number): number {
+    this.#assertLive();
+    this.#assertColumn(column);
+    // Store count + 1 so zero marks columns that have never been queried.
+    const counts = this.#gapCounts ??= new Uint32Array(this.width);
+    const index = column - 1;
+    if (!counts[index]) {
+      let gaps = 0;
+      for (let r = 0; r < this.rowCount; r++) {
+        if (this.codeAtUnchecked(r, index) === CODE_GAP) gaps++;
+      }
+      counts[index] = gaps + 1;
+    }
+    return counts[index] - 1;
   }
 
   codeAt(row: number, column: number): number {
@@ -600,6 +618,7 @@ export class AlignmentModel {
     add(this.#insertions.strOffset.buffer);
     add(this.#insertions.seqBytes.buffer);
 
+    this.#gapCounts = undefined;
     this.#moved = true;
     this.#coordCache.clear();
     this.#coordCacheBytes = 0;

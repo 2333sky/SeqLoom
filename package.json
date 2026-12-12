@@ -47,6 +47,18 @@
       "types": "./dist/renderer/index.d.ts",
       "import": "./dist/renderer/index.js"
     },
+    "./headless": {
+      "types": "./dist/viewer/headless.d.ts",
+      "import": "./dist/viewer/headless.js"
+    },
+    "./components": {
+      "types": "./dist/viewer/components.d.ts",
+      "import": "./dist/viewer/components.js"
+    },
+    "./matrix": {
+      "types": "./dist/viewer/matrix.d.ts",
+      "import": "./dist/viewer/matrix.js"
+    },
     "./viewer": {
       "types": "./dist/viewer/index.d.ts",
       "import": "./dist/viewer/index.js"
@@ -64,9 +76,10 @@
     "test": "node --experimental-strip-types --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
-    "build:studio": "node apps/studio/build-studio.mjs",
+    "build:studio": "node apps/studio/build-studio.mjs && node examples/build-shared-views.mjs",
     "prepack": "npm run build && npm run build:studio",
     "bench:bundle": "node benchmarks/bundle-size.mjs",
+    "bench:shared": "node --experimental-strip-types benchmarks/shared-model.mjs",
     "bench:browser": "node benchmarks/browser-bench.mjs",
     "bench:safari": "node benchmarks/browser-bench.mjs --safari",
     "test:package": "node scripts/verify-package.mjs"
