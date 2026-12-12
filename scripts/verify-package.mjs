@@ -266,7 +266,7 @@ try {
   const packed = JSON.parse(jsonStart < 0 ? packOutput : packOutput.slice(jsonStart + 1));
   const tarball = join(temp, packed[0].filename);
   writeFileSync(join(temp, 'package.json'), '{"private":true,"type":"module"}');
-  const peerTarballs = ['react', 'react-dom', 'scheduler'].map((name) => {
+  const peerTarballs = ['react', 'react-dom', 'scheduler', 'fflate'].map((name) => {
     const result = JSON.parse(run('npm', ['pack', '--json', '--ignore-scripts', '--pack-destination', temp], join(repo, 'node_modules', name)));
     return join(temp, result[0].filename);
   });

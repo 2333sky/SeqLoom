@@ -1,3 +1,4 @@
+import { mountSessionManager } from "./widgets.ts";
 import { el } from "../viewer/elements.ts";
 import type { SeqLoomViewerInstance } from "../viewer/dom-viewer.ts";
 import { parseColumnRanges } from "../viewer/column-filter.ts";
@@ -48,6 +49,11 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   .sl-tools textarea{background:var(--f);border:0;border-radius:8px;font-family:var(--sl-font-mono);min-height:110px}
   .sl-tools output{display:block;color:var(--sl-muted);overflow-wrap:anywhere;white-space:pre-wrap}
   .sl-tools output[data-error=true]{color:#d43d43}
+  .sl-project{padding:16px;background:var(--f);border-radius:12px;margin-bottom:14px}
+  .sl-project p{font-size:13px;line-height:1.5;color:var(--sl-muted);margin:10px 0 16px}
+  .sl-project .line:last-of-type{margin:0}
+  .sl-project output:not(:empty){margin-top:10px}
+  .sl-tools details summary{cursor:pointer;padding:10px 0;font-weight:600}
   .sl-tools img{max-width:100%;max-height:300px}
   .sl-tools section{border-top:1px solid var(--sl-border);padding-top:12px}
   .sl-root[data-presentation=studio] .sl-side-stack{display:flex;flex-direction:column;overflow:auto;gap:10px;flex-shrink:0}
@@ -263,7 +269,11 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   const [apply, reset] = Array.from(filterPanel.querySelectorAll("button"));
   const quickApply = button(t("Apply", "应用"), () => apply.click());
   quickApply.classList.add("sl-primary");
-  quick.append(summary, quickApply, button(t("Reset", "重置"), () => reset.click()));
+  quick.append(
+    summary,
+    quickApply,
+    button(t("Reset", "重置"), () => reset.click()),
+  );
   quick.hidden = true;
   find(".sl-status").append(quick);
   function syncQuick() {
@@ -301,7 +311,12 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     if (!c.model || !c.projection) return;
     const fromRuler = e.currentTarget === ruler;
     const rect = (fromRuler ? ruler : stage).getBoundingClientRect();
-    const hit = c.viewport.pointToCell(e.clientX - rect.left, fromRuler ? 0 : e.clientY - rect.top, c.model, c.projection);
+    const hit = c.viewport.pointToCell(
+      e.clientX - rect.left,
+      fromRuler ? 0 : e.clientY - rect.top,
+      c.model,
+      c.projection,
+    );
     if (!hit) return;
     const col = hit.origCol;
     const toggle = e.metaKey || e.ctrlKey;
@@ -324,7 +339,11 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   ruler.addEventListener("click", pick);
   stage.addEventListener("click", pick);
   sites.append(el("p", "", hint));
-  line(sites, field(t("Coordinates", "坐标"), coordinates), field(t("Sites or ranges", "位点或区间"), positions));
+  line(
+    sites,
+    field(t("Coordinates", "坐标"), coordinates),
+    field(t("Sites or ranges", "位点或区间"), positions),
+  );
   function chooseSites() {
     const m = model(),
       next = new Set<number>();
@@ -413,7 +432,8 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   function install(text: string, format: "json" | "tsv") {
     const tracks = readAnnotations(model(), text, format, c.externalTracks);
     const all = [...c.externalTracks, ...tracks];
-    if (all.length > 100 || all.reduce((n, t) => n + (t.height ?? 26), 0) > 4096) throw Error("Track size limit");
+    if (all.length > 100 || all.reduce((n, t) => n + (t.height ?? 26), 0) > 4096)
+      throw Error("Track size limit");
     for (const track of tracks) add(track);
     const diagnostics = tracks.flatMap((track) =>
       projectTrack(model(), c.projection!, track).unmapped.map((u) => track.id + " · " + u.reason),
@@ -454,7 +474,9 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
         exported = input("", "checkbox");
       visible.checked = track.visible !== false;
       exported.checked = track.exportVisible !== false;
-      item.append(el("strong", "", track.id + " · " + track.binding.coordinate + " · " + track.provenance.source));
+      item.append(
+        el("strong", "", track.id + " · " + track.binding.coordinate + " · " + track.provenance.source),
+      );
       line(
         item,
         field(t("Label", "名称"), label),
@@ -606,31 +628,7 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
       t("Restore figure settings", "恢复出图设置"),
       file(".json", async (f) => {
         const data: FigureSpec = JSON.parse(await loadText(f));
-        validateFigureSpec(data);
-        if (data.theme && !["transparent", "publication-light", "dark"].includes(data.theme))
-          throw Error("Invalid theme");
-        if (
-          data.rows ||
-          data.columns?.mode === "all" ||
-          data.referenceRowId ||
-          data.palette ||
-          data.logoHeightMode
-        )
-          throw Error("Use Studio figure settings only");
-        const l = data.layout;
-        figureTitle.value = l?.title ?? "";
-        font.value = l?.fontFamily ?? "";
-        cellW.value = String(l?.cellWidthPx ?? 14);
-        cellH.value = String(l?.cellHeightPx ?? 18);
-        labelW.value = String(l?.labelWidthPx ?? 160);
-        ticks.checked = l?.showRuler !== false;
-        breaks.checked = l?.showBreakMarkers !== false;
-        widthMm.value = String(l?.widthMm ?? "");
-        trackIds.value = data.tracks?.join(",") ?? "";
-        theme.value = data.theme ?? "publication-light";
-        dpi.value = String(data.png?.dpi ?? 300);
-        mode.selectedIndex = data.columns ? 2 : 0;
-        explicit.value = data.columns?.ranges?.map(([a, b]) => a + "-" + b).join(",") ?? "";
+        restoreFigure(data);
         spec();
         report("OK");
       }),
@@ -638,7 +636,114 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   );
   figure.append(preview);
 
-  const session = page(t("Session", "会话"));
+  function restoreFigure(data: FigureSpec) {
+    preview.hidden = true;
+    validateFigureSpec(data);
+    if (data.theme && !["transparent", "publication-light", "dark"].includes(data.theme))
+      throw Error("Invalid theme");
+    if (
+      data.rows ||
+      data.columns?.mode === "all" ||
+      data.referenceRowId ||
+      data.palette ||
+      data.logoHeightMode
+    )
+      throw Error("Use Studio figure settings only");
+    const l = data.layout;
+    figureTitle.value = l?.title ?? "";
+    font.value = l?.fontFamily ?? "";
+    cellW.value = String(l?.cellWidthPx ?? 14);
+    cellH.value = String(l?.cellHeightPx ?? 18);
+    labelW.value = String(l?.labelWidthPx ?? 160);
+    ticks.checked = l?.showRuler !== false;
+    breaks.checked = l?.showBreakMarkers !== false;
+    widthMm.value = String(l?.widthMm ?? "");
+    trackIds.value = data.tracks?.join(",") ?? "";
+    theme.value = data.theme ?? "publication-light";
+    dpi.value = String(data.png?.dpi ?? 300);
+    mode.selectedIndex = data.columns ? 2 : 0;
+    explicit.value = data.columns?.ranges?.map(([a, b]) => a + "-" + b).join(",") ?? "";
+  }
+  const projectPage = page(t("Project", "项目"));
+  const inspectorToggle = root.querySelector<HTMLButtonElement>(".sl-toolbar [aria-expanded]");
+  const sidebarToggle = root.querySelector<HTMLButtonElement>(".sl-toolbar [data-collapsed]");
+  const [quickDpi, quickTheme] = Array.from(root.querySelectorAll<HTMLSelectElement>(".sl-export select"));
+  const [quickWidth, quickRows, quickColumns, quickSelection] = Array.from(
+    root.querySelectorAll<HTMLInputElement>(".sl-export input"),
+  );
+  const project = mountSessionManager(projectPage, {
+    controller: c,
+    locale,
+    capture: () => ({
+      layout,
+      figure: spec(),
+      pickedColumns: [...selected],
+      usePicked: mode.selectedIndex === 1,
+      sidebarCollapsed: sidebarToggle?.dataset.collapsed === "true",
+      quickExport: {
+        dpi: quickDpi.value,
+        theme: quickTheme.value,
+        width: quickWidth.value,
+        rows: quickRows.value,
+        columns: quickColumns.value,
+        selection: quickSelection.checked,
+      },
+      inspectorCollapsed: inspectorToggle?.getAttribute("aria-expanded") === "false",
+    }),
+    restored: (settings) => {
+      editLayout(settings.layout!);
+      if (sidebarToggle && (sidebarToggle.dataset.collapsed === "true") !== settings.sidebarCollapsed)
+        sidebarToggle.click();
+      const q = settings.quickExport;
+      quickDpi.value = q?.dpi ?? "300";
+      quickTheme.value = q?.theme ?? "publication-light";
+      quickWidth.value = q?.width ?? "";
+      quickRows.value = q?.rows ?? "";
+      quickColumns.value = q?.columns ?? "";
+      quickSelection.checked = q?.selection ?? false;
+      format.value = c.model!.source.format;
+      block.value = String(c.model!.source.blockIndex ?? 0);
+      if (
+        inspectorToggle &&
+        (inspectorToggle.getAttribute("aria-expanded") === "false") !== settings.inspectorCollapsed
+      )
+        inspectorToggle.click();
+      selected.clear();
+      settings.pickedColumns?.forEach((n) => selected.add(n));
+      anchor = undefined;
+      showPicks(
+        selected.size > 0 && JSON.stringify(ranges(selected)) !== JSON.stringify(c.filter.columnRanges),
+      );
+      restoreFigure(settings.figure!);
+      if (settings.usePicked) mode.selectedIndex = 1;
+      sync();
+    },
+  });
+  const session = el("details");
+  session.append(el("summary", "", t("Alignment and view JSON", "比对文件与视图 JSON")));
+  projectPage.append(session);
+  const projectTab = tabs.children[pages.indexOf(projectPage)] as HTMLButtonElement;
+  const shortcut = button(t("Project", "项目"), () => {
+    open.click();
+    projectTab.click();
+  });
+  open.after(shortcut);
+  const mainInput = root.querySelector<HTMLInputElement>(".sl-toolbar input[type=file]");
+  const accept = mainInput?.accept;
+  if (mainInput) mainInput.accept += ",.seqloom";
+  function intercept(event: Event) {
+    const source =
+      event.type === "drop" ? (event as DragEvent).dataTransfer?.files[0] : mainInput?.files?.[0];
+    if (!source?.name.toLowerCase().endsWith(".seqloom")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (mainInput) mainInput.value = "";
+    if (!dialog.open) open.click();
+    projectTab.click();
+    void project.load(source);
+  }
+  mainInput?.addEventListener("change", intercept, true);
+  root.addEventListener("drop", intercept, true);
   const format = choice(["auto", "a3m", "fasta", "clustal", "stockholm"]),
     block = input("0", "number");
   line(session, field(t("Format", "格式"), format), field(t("Block (from 0)", "区块（从 0 开始）"), block));
@@ -810,7 +915,11 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     el("p", "", t("Panel docking applies in the wide Studio layout.", "面板停靠设置在宽屏工作台生效。")),
     arrange,
   );
-  line(layoutPage, field(t("Left width", "左栏宽度"), widths[0]), field(t("Right width", "右栏宽度"), widths[1]));
+  line(
+    layoutPage,
+    field(t("Left width", "左栏宽度"), widths[0]),
+    field(t("Right width", "右栏宽度"), widths[1]),
+  );
   line(
     layoutPage,
     button(t("Reset layout", "重置布局"), () => editLayout(defaultLayout())),
@@ -890,6 +999,11 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     right.before(inspector);
     right.remove();
     inspector.style.width = inspector.style.display = left.style.width = left.style.display = "";
+    mainInput?.removeEventListener("change", intercept, true);
+    root.removeEventListener("drop", intercept, true);
+    if (mainInput) mainInput.accept = accept!;
+    shortcut.remove();
+    project.dispose();
     dialog.remove();
     style.remove();
     open.remove();

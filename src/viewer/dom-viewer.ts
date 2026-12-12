@@ -529,6 +529,7 @@ export function createViewer(
     // The desktop dock owns its width even when its contents are hidden.
     inspector.hidden = !features.inspector || (resolved === "compact" && inspectorCollapsed);
     inspector.style.visibility = inspectorCollapsed ? "hidden" : "";
+    toggleSidebarBtn.dataset.collapsed = String(sidebarCollapsed);
     toggleSidebarBtn.dataset.active = String(!sidebar.hidden);
     toggleInspectorBtn.dataset.active = String(!inspectorCollapsed);
     toggleInspectorBtn.setAttribute("aria-expanded", String(!inspectorCollapsed));

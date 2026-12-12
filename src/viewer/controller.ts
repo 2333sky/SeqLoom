@@ -1,3 +1,4 @@
+import { originals } from "./original.ts";
 import { SeqLoomError } from "../core/errors.ts";
 import { AlignmentModel, PARSED_IDENTITY_VERSION, type Format } from "../core/model.ts";
 import type { PaletteName } from "../core/palettes.ts";
@@ -321,6 +322,7 @@ export class ViewerController {
           throw new SeqLoomError("CANCELLED", "Superseded by newer load");
         }
         model = loaded.model;
+        if (typeof source === "string" || source instanceof Blob) originals.set(model, source);
         summary = loaded.summary;
         if (summary) summaries.set(model, structuredClone(summary));
         minimap = loaded.minimap;

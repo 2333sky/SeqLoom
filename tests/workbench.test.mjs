@@ -84,3 +84,22 @@ test("React strict mode, custom element reconnect, and trusted registry teardown
   assert.equal(host.childElementCount+element.childElementCount,0);
   element.remove();
 });
+
+test("Studio widgets mount independently, sync with a shared controller and dispose",async()=>{
+  const {mountImporter,mountExporter,mountPaletteZoom,mountSessionManager}=await import("../src/studio/index.ts");
+  const controller=new ViewerController(),host=document.createElement("div");
+  await controller.load(">a\nACDE",{format:"fasta"});
+  const controls=[mountImporter,mountExporter,mountPaletteZoom,mountSessionManager].map(mount=>mount(host,{controller}));
+  assert.equal(host.childElementCount,4);
+  const palette=host.children[2].querySelector("select");
+  controller.dispatch({type:"setPalette",palette:"charge"});
+  assert.equal(palette.value,"charge");
+  const zoom=host.querySelector("[type=range]");
+  zoom.value="18";zoom.dispatchEvent(new window.Event("input"));
+  assert.equal(controller.viewport.cellWidth,18);
+  controls[0].dispose();
+  assert.equal(host.childElementCount,3);
+  assert.equal(controller.model.width,4);
+  controller.dispose();
+  assert.equal(host.childElementCount,0);
+});

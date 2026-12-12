@@ -49,4 +49,6 @@
 
 - [PR #4](https://github.com/2333sky/SeqLoom/pull/4) 完成稳定性基础工作。[PR #6](https://github.com/2333sky/SeqLoom/pull/6) 合入独立矩阵与过滤器。[PR #7](https://github.com/2333sky/SeqLoom/pull/7) 合入独立面板、React 和 Web Component 适配、多视图联动、参考行搜索和插入分页。
 - [工作台](studio-workflows.md) 单独打包。默认 Viewer 不引入高级工具。运行 `npm run bench:bundle` 查看各入口和 Studio 应用体积。不同 Node.js 版本的 gzip 结果略有差异。持续集成仍检查 Viewer 小于 50 KiB。
-- 实机 Safari、目标 WKWebView 和实际设备内存预算仍需单独验收。npm 包保持私有。历史版本对照已从范围中移除。
+- [PR #8](https://github.com/2333sky/SeqLoom/pull/8) 补齐工作台流程。[PR #9](https://github.com/2333sky/SeqLoom/pull/9) 支持直接应用选列、注释点和固定详情栏宽度。
+- [项目文件](projects.md)支持一次恢复数据与界面。导入、SVG 导出、配色缩放和项目管理均可单独挂载。
+- 已记录[实机 Safari、WKWebView、Chrome 和内存测量](benchmarks/2026-12-12-macos.md)。npm 包保持私有。历史版本对照已从范围中移除。

@@ -11,7 +11,7 @@ SeqLoom is a host-agnostic multiple sequence alignment (MSA) visualization and a
 
 [Quick start](#quick-start) · [Studio](#1-standalone-studio) · [Embed](#2-embed-in-your-application) · [CLI](#3-command-line-interface) · [MCP](#4-ai-agents-and-mcp) · [Scientific model](#scientific-model) · [Roadmap](#project-status-and-roadmap)
 
-> **Alpha development:** The current source tree contains the engine, renderer, Studio, SDK, CLI and MCP server. The package is not published to npm; APIs and distribution details may change. See [Issue #2](https://github.com/2333sky/SeqLoom/issues/2) for outstanding release gates.
+> **Alpha development:** The current source tree contains the engine, renderer, Studio, SDK, CLI and MCP server. The package is not published to npm; APIs and distribution details may change. See [alpha validation and limits](docs/stabilization-gates.md).
 
 ## Live demo & screenshots
 
@@ -33,6 +33,8 @@ SeqLoom is a host-agnostic multiple sequence alignment (MSA) visualization and a
 <!-- studio-screenshots:end -->
 
 See [demo deployment and screenshot instructions](docs/DEMO.md) for the current preview process.
+
+Use **Project** to save a portable `.seqloom` file or a lightweight project without the alignment. Drop a project onto Studio to restore it. Full projects include the entire original file, including hidden data and other blocks. [Project format and sharing guide](docs/projects.md).
 
 Open **Workbench** to filter rows, select sites, import annotations, preview publication figures and restore sessions or panel layouts. See the [Studio workflow guide](docs/studio-workflows.md), [sample TSV](examples/annotations.tsv) and [dual-view demo](https://2333sky.github.io/SeqLoom/shared-views.html).
 
@@ -378,7 +380,7 @@ SeqLoom is an independent Alpha-stage project evolving from Pi-MSA Studio.
 | Vector SVG and high-resolution PNG export | Real-data figure regression and annotation import |
 | Stateless CLI, bounded MCP stdio and independent installation checks | Shared-directory OS isolation, target-browser acceptance and remaining release gates |
 
-Follow [Issue #2 — stabilization and host-agnostic SDK release gates](https://github.com/2333sky/SeqLoom/issues/2) for the outstanding work. A green CI is not equivalent to a completed production release.
+See [alpha validation and distribution limits](docs/stabilization-gates.md) and the [macOS benchmark](docs/benchmarks/2026-12-12-macos.md).
 
 Contributions and reproducible bug reports are welcome. For scientific-coordinate issues, include a minimal alignment, the explicit input format, the relevant row/column or residue, and the expected and observed result. For integration issues, include your host environment and invocation method.
 
