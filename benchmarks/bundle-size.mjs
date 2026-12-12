@@ -14,6 +14,8 @@ const TARGETS = [
   { name: "seqloom/components", entry: "src/viewer/components.ts" },
   { name: "seqloom/matrix", entry: "src/viewer/matrix.ts" },
   { name: "seqloom/workbench", entry: "src/viewer/workbench.ts" },
+  { name: "seqloom/studio (advanced tools)", entry: "src/studio/index.ts" },
+  { name: "Studio application (without Worker)", entry: "apps/studio/index.ts" },
   { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts", budgetGzipKiB: 50 },
 ];
 

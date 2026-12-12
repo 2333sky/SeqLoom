@@ -34,6 +34,8 @@ SeqLoom is a host-agnostic multiple sequence alignment (MSA) visualization and a
 
 See [demo deployment and screenshot instructions](docs/DEMO.md) for the current preview process.
 
+Open **Workbench** to filter rows, select sites, import annotations, preview publication figures and restore sessions or panel layouts. See the [Studio workflow guide](docs/studio-workflows.md), [sample TSV](examples/annotations.tsv) and [dual-view demo](https://2333sky.github.io/SeqLoom/shared-views.html).
+
 ## Why SeqLoom?
 
 - **Scientifically meaningful coordinates.** Match columns, biological residue positions and A3M insertion boundaries are distinct. Versioned alignment and sequence identities help prevent applying annotations to the wrong scientific object.

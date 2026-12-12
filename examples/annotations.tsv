@@ -1,0 +1,6 @@
+id	kind	coordinate	source	label	position	value	start	end	category	text	color
+example:scalar	scalar	match	synthetic	Score	2	0.4
+example:scalar	scalar	match	synthetic	Score	3	NA
+example:scalar	scalar	match	synthetic	Score	4	0.8
+example:interval	interval	match	synthetic	Region			2	8	segment	Region A	#168478
+example:marker	marker	match	synthetic	Notes	4					Site A	#bb3366
