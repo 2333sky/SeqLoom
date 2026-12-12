@@ -205,6 +205,27 @@ MCP is optional: non-MCP harnesses can use the CLI or ESM API. These file-based 
 
 **Security boundary:** The MCP server enforces configured read/write directory restrictions and atomic output commits. These are application-level controls, not a replacement for OS/container isolation in untrusted or multi-tenant environments. Stdio accepts up to four concurrent tool calls and 32 queued calls. Cancellation is processed independently of the queue and is checked during file reads, around synchronous computation, and before output commit. Synchronous JavaScript and the atomic commit cannot be interrupted mid-operation; cancellation received after the commit is too late to undo the file. Slow stream producers should support cancellation for prompt resource cleanup. Input defaults include a 512 MiB raw and decompressed limit and a 16 Mi-character maximum A3M/FASTA line.
 
+### Embed just the column filter
+
+The experimental `seqloom/headless` entry provides a controller without mounting the Viewer. The `seqloom/components` entry provides the same column control used by Studio. Supply a container such as `<div id="columns"></div>`. Standalone controls use native HTML and inherit host styling.
+
+```ts
+import { ViewerController } from "seqloom/headless";
+import { mountColumnFilter } from "seqloom/components";
+
+const controller = new ViewerController();
+const filter = mountColumnFilter(document.getElementById("columns")!, { controller });
+await controller.load(">a\nACDEFG\n>b\nA-D-FG\n", { format: "fasta" });
+controller.dispatch({ type: "setFilter", filter: { maxGapFraction: 0 } });
+console.log(controller.exportSvg().metadata.renderedColumns); // 4
+
+// On host unmount
+filter.dispose();
+controller.dispose();
+```
+
+With an existing Viewer, pass `viewer.controller` and let the Viewer own its lifetime. Each control removes only its own DOM and subscription. The controller synchronizes applied filters across controls. Enter or Apply commits both fields. Reset clears both column conditions and preserves row filters. Use 1-based inclusive ranges such as `2-4,8,12-14`. Overlaps count once, in alignment order. The maximum gap fraction uses all original rows and includes the threshold. Empty results cannot be exported unless an explicit override supplies a nonempty range.
+
 ## Scientific model
 
 ### Supported inputs

@@ -47,6 +47,14 @@
       "types": "./dist/renderer/index.d.ts",
       "import": "./dist/renderer/index.js"
     },
+    "./headless": {
+      "types": "./dist/viewer/headless.d.ts",
+      "import": "./dist/viewer/headless.js"
+    },
+    "./components": {
+      "types": "./dist/viewer/components.d.ts",
+      "import": "./dist/viewer/components.js"
+    },
     "./viewer": {
       "types": "./dist/viewer/index.d.ts",
       "import": "./dist/viewer/index.js"

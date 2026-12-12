@@ -229,7 +229,11 @@ try {
   writeFileSync(join(temp, 'consumer.mjs'), `import {parseAlignment, columnStatistics} from 'seqloom';\nimport {readFileSync} from 'node:fs';\nconst m = parseAlignment(readFileSync(process.argv[2]), {format:'a3m', blockIndex:1, computeSha256:true});\nconsole.log(JSON.stringify({parsedSha256:m.source.parsedSha256,column:columnStatistics(m,3),residue:m.resolveColumnToResidue(1,3)}));\n`);
   const sdk = JSON.parse(run(process.execPath, [join(temp, 'consumer.mjs'), sample], temp));
   if (sdk.parsedSha256 !== inspectData.parsedSha256 || sdk.residue.value !== 5) throw new Error('SDK/CLI scientific identity or coordinates disagree');
-  writeFileSync(join(temp, 'consumer.ts'), `import { parseAlignment, type SourceMeta } from 'seqloom';\nconst m = parseAlignment('>a\\nAAAA', {format:'fasta'});\nconst s: SourceMeta = m.source; console.log(s.chainMetadataStatus);\n`);
+  writeFileSync(join(temp, 'consumer.ts'), `import { ViewerController } from 'seqloom/headless';
+import { mountColumnFilter } from 'seqloom/components';
+const controller = new ViewerController();
+mountColumnFilter(document.body, {controller}).dispose();
+import { parseAlignment, type SourceMeta } from 'seqloom';\nconst m = parseAlignment('>a\\nAAAA', {format:'fasta'});\nconst s: SourceMeta = m.source; console.log(s.chainMetadataStatus);\n`);
   run(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--skipLibCheck', join(temp, 'consumer.ts')], temp);
   const workerPath = join(temp, 'node_modules/seqloom/dist/worker/entry.js');
   if (!existsSync(workerPath)) throw new Error('Installed package is missing the Worker entry');

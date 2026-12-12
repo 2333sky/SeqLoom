@@ -252,13 +252,12 @@ export class ViewerController {
     }
   }
 
-  #rebuildProjection(): void {
+  #rebuildProjection(f = this.#filter): void {
     if (!this.#model) {
       this.#projection = null;
       this.viewport.setDimensions(0, 0, []);
       return;
     }
-    const f = this.#filter;
     const hasFilter =
       this.#sort !== "original" ||
       f.nameQuery !== undefined ||
@@ -484,8 +483,8 @@ export class ViewerController {
         return this.#emitView("sort");
 
       case "setFilter":
+        this.#rebuildProjection(action.filter);
         this.#filter = { ...action.filter };
-        this.#rebuildProjection();
         return this.#emitView("filter");
 
       case "setZoom":
@@ -802,10 +801,7 @@ export class ViewerController {
           mode: "ids",
           ids: Array.from(this.#projection.visibleRows, (r) => this.#model!.rows[r].id),
         },
-        columns:
-          this.#filter.columnRanges !== undefined
-            ? { mode: "ranges", ranges: this.#filter.columnRanges }
-            : { mode: "all" },
+        columns: visibleColumns(this.#projection, this.#model.width),
         referenceRowId: this.referenceRowId ?? undefined,
         palette: this.#palette,
         tracks: trackOrder,
@@ -852,4 +848,18 @@ function validateSelectionTarget(model: AlignmentModel, sel: SelectionTarget): s
     default:
       return "Unknown selection target kind";
   }
+}
+
+/** Projection breaks are indices of the first visible column after each gap. */
+function visibleColumns({ visibleCols, columnBreaks }: Projection, width: number): FigureSpec["columns"] {
+  const length = visibleCols.length;
+  if (length === width) return { mode: "all" };
+  const ranges: [number, number][] = [];
+  let start = 0;
+  for (const end of columnBreaks) {
+    ranges.push([visibleCols[start], visibleCols[end - 1]]);
+    start = end;
+  }
+  if (start < length) ranges.push([visibleCols[start], visibleCols[length - 1]]);
+  return { mode: "ranges", ranges };
 }

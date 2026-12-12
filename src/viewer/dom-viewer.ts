@@ -1,3 +1,4 @@
+import { mountColumnFilter, parseColumnRanges } from "./column-filter.ts";
 import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
 import { projectTrack } from "../core/tracks.ts";
@@ -121,6 +122,7 @@ const VIEWER_STYLES =
   `.sl-body,.sl-matrix{flex:1;min-height:0;display:flex;position:relative;overflow:hidden}` +
   `.sl-sidebar,.sl-inspector{flex-shrink:0;padding:10px 12px 12px;overflow-y:auto;gap:10px}.sl-sidebar{width:236px}.sl-inspector{width:280px;user-select:text}` +
   `.sl-card{background:var(--c);border-radius:12px;padding:12px;box-shadow:var(--sc)}` +
+  `.sl-column-filter .sl-row{gap:4px;flex-wrap:wrap}.sl-column-filter output{margin-left:auto}` +
   `.sl-sidebar section{gap:10px}.sl-sidebar h3,.sl-stitle{margin:0;font-size:12px;font-weight:600;letter-spacing:-.01em}.sl-sidebar .sl-col{gap:4px}.sl-sidebar label{font-size:11.5px;font-weight:500;color:var(--sl-muted)}.sl-sidebar select,.sl-sidebar input[type=text]{width:100%}` +
   `.sl-check{justify-content:space-between;gap:8px;height:28px;padding:0 2px;cursor:pointer;font-size:12.5px!important;font-weight:400!important;color:var(--sl-text)!important}` +
   `.sl-check input{appearance:none;position:relative;width:32px;height:18px;margin:0;border-radius:999px;background:var(--sw);cursor:pointer;flex-shrink:0;transition:background .22s var(--e)}` +
@@ -412,6 +414,8 @@ export function createViewer(
     mkField(dict.reference, refSelect),
   );
 
+  const columnFilter = mountColumnFilter(filterSec, { controller, locale: options.locale });
+
   const trackLabels: Record<string, string> = {
     logo: isZh ? "序列 Logo" : "Sequence Logo",
     conservation: dict.conservation,
@@ -471,11 +475,7 @@ export function createViewer(
       if (rows) options = { ...options, rows: { mode: "ids", ids: rows.split(/[\s,]+/).filter(Boolean) } };
       const columns = columnsInput.value.trim();
       if (columns) {
-        const ranges: [number, number][] = columns.split(",").map((part) => {
-          const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part.trim());
-          if (!match) throw new SeqLoomError("INVALID_ARGUMENT", "Columns must be ranges such as 1-20,35-40");
-          return [Number(match[1]), Number(match[2] ?? match[1])];
-        });
+        const ranges = parseColumnRanges(columns, controller.model!.width);
         options = { ...options, columns: { mode: "ranges", ranges } };
       }
       return options;
@@ -1252,6 +1252,7 @@ export function createViewer(
       window.removeEventListener("mousemove", onWindowMove);
       window.removeEventListener("mouseup", onWindowUp);
       unsub();
+      columnFilter.dispose();
       matrixRenderer.dispose();
       minimapRenderer.dispose();
       tracksRenderer.dispose();

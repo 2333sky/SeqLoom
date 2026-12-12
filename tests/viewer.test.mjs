@@ -162,6 +162,7 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     process.env.CHROME_PATH ?? (existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : "/usr/bin/chromium"),
     [
       "--headless=new",
+      "--accept-lang=en-US", // Studio follows navigator.language; assertions use English labels.
       "--no-sandbox",
       "--disable-setuid-sandbox",
       "--disable-dev-shm-usage",
@@ -299,6 +300,33 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     assert.equal(val.studioThreeColumn, true);
     assert.equal(val.svgStartsWithSvg, true);
     assert.equal(val.hasCanvas, true);
+
+    const filterAudit = await send("Runtime.evaluate", {
+      expression: `(async () => {
+        const v = window.__seqloomStudio;
+        const panel = v.root.querySelector('.sl-column-filter');
+        const field = panel.querySelector("input");
+        const [apply, reset] = panel.querySelectorAll("button");
+        field.value = "2-4,8,12-14";
+        apply.click();
+        await new Promise(requestAnimationFrame);
+        const cols = [...v.controller.projection.visibleCols];
+        const breaks = v.controller.projection.columnBreaks;
+        const svg = v.exportSvg().metadata.renderedColumns;
+        const actual = await v.exportPngBlob(300);
+        const expected = await v.exportPngBlob(300, {columns:{mode:"ranges",ranges:[[2,4],[8,8],[12,14]]}});
+        const bytes = new Uint8Array(await actual.arrayBuffer());
+        const ref = new Uint8Array(await expected.arrayBuffer());
+        const samePng = bytes.length === ref.length && bytes.every((b,i) => b === ref[i]);
+        reset.click();
+        return {cols, breaks, svg, samePng, restored:v.controller.projection.visibleCols.length};
+      })()`,
+      awaitPromise: true, returnByValue: true,
+    });
+    assert.equal(filterAudit.exceptionDetails, undefined, JSON.stringify(filterAudit.exceptionDetails));
+    assert.deepEqual(filterAudit.result.value, {
+      cols: [2,3,4,8,12,13,14], breaks: [3,4], svg: 7, samePng: true, restored: 28,
+    });
 
     const exportAudit = await send("Runtime.evaluate", {
       expression: `(async () => {
