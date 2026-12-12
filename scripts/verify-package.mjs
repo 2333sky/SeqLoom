@@ -17,10 +17,51 @@ async function checkInstalledBrowser(temp, chromePath) {
     import {MatrixCanvasRenderer, MonochromeGlyphAtlas, ViewportGeometry} from '/node_modules/seqloom/dist/renderer/index.js';
     import {ViewerController} from '/node_modules/seqloom/dist/viewer/headless.js';
     import {mountAlignmentMatrix} from '/node_modules/seqloom/dist/viewer/matrix.js';
+    import {mountMsa} from '/node_modules/seqloom/dist/viewer/host.js';
     import {mountColumnFilter} from '/node_modules/seqloom/dist/viewer/components.js';
-    import {Component, createRoot, React} from '/react-bundle.js';
+    import {Component, createRoot, React, mountStudioTools} from '/react-bundle.js';
     const source = '>a\\nAAAA\\n>b\\nAAAA\\n';
     try {
+      {
+        const host=document.createElement("div");
+        host.style.cssText="width:1100px;height:580px";document.body.append(host);
+        const text=">ref OS=Species A\\nACgg-D\\n>second\\nACED\\n";
+        const local=parseAlignment(text,{format:"a3m",computeSha256:true});
+        let receive, sent, status, emitted=0;
+        const abort=new AbortController();
+        const msa=mountMsa(host,{
+          format:"a3m",source:async()=>new TextEncoder().encode(text).buffer,signal:abort.signal,
+          link:{rowId:"r0",anchorSha256:local.getRowSequenceIdentity(0).sha256,sourceSha256:local.source.sha256,
+            emitAnchorSelection:event=>{sent=event;emitted++},subscribeMappedSelection:fn=>{receive=fn;return ()=>receive=null},
+            reportMapping:result=>status=result.status}
+        });
+        await msa.ready;
+        await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const click=(canvas,x,y)=>{
+          const rect=canvas.getBoundingClientRect();
+          canvas.dispatchEvent(new MouseEvent("click",{clientX:rect.left+x,clientY:rect.top+y,bubbles:true}));
+        };
+        const cv=msa.root.querySelector(".sl-reference-band canvas");
+        click(cv,44,25);
+        if(msa.controller.selection?.afterMatchColumn!==2)throw Error("Insertion badge failed");
+        click(msa.root.querySelector(".sl-ruler canvas"),77,10);
+        if(sent?.keys[0]!==5)throw Error("Reference emission failed "+status);
+        receive({anchorSpace:"bio.seq.ref@1",keys:[2],intent:"focus"});
+        if(msa.controller.selection?.column!==2||sent.keys[0]!==5)throw Error("Mapped focus failed");
+        const tools=mountStudioTools(msa);
+        click(msa.root.querySelector(".sl-ruler canvas"),77,10);
+        if(emitted!==2 || host.querySelectorAll(".sl-name-resize").length!==1)throw Error("Studio duplicated controls or events");
+        tools.dispose();
+        receive({anchorSpace:"bio.seq.ref@1",keys:[2],intent:"focus"});
+        msa.names.resize(320);
+        const snapshot=msa.snapshot();
+        abort.abort();
+        if(receive||host.childElementCount)throw Error("Host disposal failed");
+        const next=mountMsa(host,{format:"a3m",source:new Blob([text]),ephemeralState:snapshot});
+        await next.ready;
+        if(next.names.width!==320||next.controller.selection?.column!==2)throw Error("Restore failed");
+        next.dispose();host.remove();
+      }
       const model = parseAlignment('>a\\nAC-DEFGHIKLM\\n>b\\nAV-DEFGHIKLM\\n', {format:'fasta'});
       {
         const host = document.createElement('div'), controls = document.createElement('div');
@@ -174,7 +215,7 @@ async function checkInstalledBrowser(temp, chromePath) {
       frame.src = '/csp'; document.body.append(frame);
       const cspResult = await csp; frame.remove();
       a.dispose(); b.dispose(); c.dispose(); element.remove(); URL.revokeObjectURL(blobUrl);
-      window.__packageResult = {standaloneMatrix:true, softwareTextMatchesAtlas:true, canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
+      window.__packageResult = {msaHost:true, standaloneMatrix:true, softwareTextMatchesAtlas:true, canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
     } catch (e) { window.__packageResult = {error:String(e?.stack || e)}; }
   </script></body></html>`;
   const cspHtml = `<!doctype html><html><body><div id="fallback"></div><div id="auto"></div><script type="module">
@@ -291,11 +332,12 @@ mountAlignmentMatrix(document.body, {controller}).dispose();
 mountColumnRuler(document.body,{controller}).dispose();
 mountTracks(document.body,{controller,trackIds:["logo"]}).dispose();
 import { parseAlignment, type SourceMeta } from 'seqloom';\nconst m = parseAlignment('>a\\nAAAA', {format:'fasta'});\nconst s: SourceMeta = m.source; console.log(s.chainMetadataStatus);\n`);
-  run(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--skipLibCheck', join(temp, 'consumer.ts')], temp);
+  writeFileSync(join(temp, 'pi-science.ts'), readFileSync(join(repo, 'examples/pi-science.ts')));
+  run(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--skipLibCheck', join(temp, 'consumer.ts'), join(temp, 'pi-science.ts')], temp);
   const workerPath = join(temp, 'node_modules/seqloom/dist/worker/entry.js');
   if (!existsSync(workerPath)) throw new Error('Installed package is missing the Worker entry');
   await esbuild.build({ entryPoints: [workerPath], bundle: true, platform: 'browser', format: 'esm', outfile: join(temp, 'worker.js') });
-  writeFileSync(join(temp, 'react-entry.js'), `import React from 'react'; import {createRoot} from 'react-dom/client'; import {createSeqLoomReactComponent} from 'seqloom/react'; export const Component = createSeqLoomReactComponent(React); export {createRoot, React};`);
+  writeFileSync(join(temp, 'react-entry.js'), `export { mountStudioTools } from 'seqloom/studio'; import React from 'react'; import {createRoot} from 'react-dom/client'; import {createSeqLoomReactComponent} from 'seqloom/react'; export const Component = createSeqLoomReactComponent(React); export {createRoot, React};`);
   await esbuild.build({ entryPoints: [join(temp, 'react-entry.js')], bundle: true, platform: 'browser', format: 'esm', outfile: join(temp, 'react-bundle.js') });
   const rpc = [
     { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },

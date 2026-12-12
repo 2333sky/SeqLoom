@@ -1,3 +1,4 @@
+import { mountNameControls } from "../viewer/names.ts";
 import { mountSessionManager } from "./widgets.ts";
 import { el } from "../viewer/elements.ts";
 import type { SeqLoomViewerInstance } from "../viewer/dom-viewer.ts";
@@ -26,7 +27,10 @@ function download(name: string, data: unknown) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "en" = "en") {
+export function mountStudioTools(
+  viewer: SeqLoomViewerInstance & { names?: ReturnType<typeof mountNameControls> },
+  locale: "zh" | "en" = "en",
+) {
   const { controller: c, root } = viewer;
   if (c.isDisposed || root.querySelector(".sl-tools") || !root.querySelector(".sl-export"))
     throw Error("Studio tools require a live Viewer with export controls and no existing tools");
@@ -675,7 +679,7 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     controller: c,
     locale,
     capture: () => ({
-      layout,
+      layout: currentLayout(),
       figure: spec(),
       pickedColumns: [...selected],
       usePicked: mode.selectedIndex === 1,
@@ -849,8 +853,12 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
         if (!c.isDisposed) c.dispatch({ type: "setPresentation", presentation: c.presentation });
       });
   }
+  const nameControls = viewer.names ?? mountNameControls(viewer, locale);
+  const currentLayout = () => ({ ...layout, nameWidth: nameControls.width });
   function editLayout(next: LayoutState) {
+    const restoring = next !== layout;
     layout = readLayout(next);
+    if (restoring) nameControls.resize(layout.nameWidth ?? 180);
     widths.forEach((i, j) => (i.value = String(layout.widths[j])));
     arrange.replaceChildren();
     for (const side of ["left", "right"] as const) {
@@ -923,7 +931,7 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   line(
     layoutPage,
     button(t("Reset layout", "重置布局"), () => editLayout(defaultLayout())),
-    button("LayoutState ↓", () => download("layout.json", layout)),
+    button("LayoutState ↓", () => download("layout.json", currentLayout())),
     field(
       t("Restore layout", "恢复布局"),
       file(".json", async (f) => editLayout(JSON.parse(await loadText(f)))),
@@ -1004,10 +1012,11 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     if (mainInput) mainInput.accept = accept!;
     shortcut.remove();
     project.dispose();
+    if (!viewer.names) nameControls.dispose();
     dialog.remove();
     style.remove();
     open.remove();
     overlay.remove();
   }
-  return { dispose, exportLayout: () => structuredClone(layout), restoreLayout: editLayout };
+  return { dispose, exportLayout: () => structuredClone(currentLayout()), restoreLayout: editLayout };
 }

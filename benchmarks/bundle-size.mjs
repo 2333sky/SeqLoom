@@ -10,6 +10,7 @@ const TARGETS = [
   { name: "seqloom/renderer (Canvas2D + core, base embed)", entry: "src/renderer/index.ts", budgetGzipKiB: 15 },
   { name: "seqloom/worker (lazy Worker chunk)", entry: "src/worker/entry.ts" },
   { name: "seqloom/export (SVG figure exporter, browser)", entry: "src/export/svg.ts" },
+  { name: "seqloom/host", entry: "src/viewer/host.ts" },
   { name: "seqloom/headless", entry: "src/viewer/headless.ts" },
   { name: "seqloom/components", entry: "src/viewer/components.ts" },
   { name: "seqloom/matrix", entry: "src/viewer/matrix.ts" },

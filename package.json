@@ -47,6 +47,10 @@
       "types": "./dist/renderer/index.d.ts",
       "import": "./dist/renderer/index.js"
     },
+    "./host": {
+      "types": "./dist/viewer/host.d.ts",
+      "import": "./dist/viewer/host.js"
+    },
     "./headless": {
       "types": "./dist/viewer/headless.d.ts",
       "import": "./dist/viewer/headless.js"

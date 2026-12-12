@@ -19,6 +19,7 @@ export type PaletteName =
   | "conservation"
   | "identity"
   | "blosum62"
+  | "nucleotide"
   | "monochrome";
 
 export interface CellColor {
@@ -57,6 +58,7 @@ const CHARGE_BG = groupColors("KR:2563eb H:60a5fa DE:dc2626 ACFGILMNPQSTVWY:e2e8
 const POLARITY_BG = groupColors("DE:ef4444 KRH:3b82f6 NQSTYC:22c55e AGILMFWVP:f59e0b");
 
 const STATIC_PALETTES: Partial<Record<PaletteName, Record<string, string>>> = {
+  nucleotide: groupColors("A:34c759 C:007aff G:ff9500 TU:ff3b30"),
   clustal: CLUSTAL_BG,
   taylor: TAYLOR_BG,
   zappo: ZAPPO_BG,
@@ -128,6 +130,7 @@ export function resolveCellColor(palette: PaletteName, ctx: CellColorContext): C
   const { code } = ctx;
   if (code === CODE_GAP) return GAP_COLOR;
   if (code === CODE_STOP) return STOP_COLOR;
+  if (palette === "nucleotide" && codeToChar(code) === "U") return withContrast(STATIC_PALETTES.nucleotide!.U);
   if (code < CODE_STANDARD_MIN || code > CODE_STANDARD_MAX) return UNKNOWN_COLOR;
 
   const ch = codeToChar(code);

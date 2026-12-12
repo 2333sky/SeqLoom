@@ -100,7 +100,7 @@ const VIEWER_STYLES =
   `.sl-export{margin-top:auto}.sl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}` +
   `.sl-center{flex:1;min-width:0;position:relative;overflow:hidden;margin:10px 0 12px;border-radius:14px;background:var(--sl-bg);box-shadow:var(--sh);border:.5px solid var(--sl-border)}` +
   `.sl-minimap{height:24px;padding:5px 12px}.sl-minimap canvas{width:100%;height:14px;cursor:pointer}` +
-  `.sl-tracks,.sl-ruler{display:flex}.sl-ruler{height:${RULER_H}px}.sl-gutter{width:${GUTTER_W}px;flex-shrink:0}` +
+  `.sl-tracks,.sl-ruler{display:flex}.sl-ruler{height:${RULER_H}px}.sl-gutter{width:min(var(--sl-names,${GUTTER_W}px),70%);flex-shrink:0}` +
   `.sl-tracks .sl-gutter>div{justify-content:flex-end;padding:0 14px 0 8px;font-size:11.5px;color:var(--sl-muted)}.sl-ruler .sl-gutter{padding:0 14px;font-size:11.5px;font-weight:600;color:var(--sl-muted)}` +
   `.sl-tracks>div:last-child,.sl-ruler>div:last-child,.sl-stage{flex:1;min-width:0;overflow:hidden}.sl-tracks canvas{cursor:pointer}.sl-matrix .sl-gutter{overflow:hidden;position:relative}.sl-stage{position:relative;outline:0;cursor:crosshair}` +
   `.sl-stage canvas{position:absolute;inset:0;width:100%;height:100%}.sl-stage canvas:nth-child(2){pointer-events:none}` +
@@ -554,7 +554,7 @@ export function createViewer(
     minimapBar.hidden = !features.minimap || !needsOverview;
 
     surface.resize();
-    sizeCanvas(seqNamesCanvas, GUTTER_W, vh, dpr);
+    sizeCanvas(seqNamesCanvas, seqNamesWrap.clientWidth, vh, dpr);
     sizeCanvas(rulerCanvas, vw, RULER_H, dpr);
 
     const bands = features.tracks ? activeBands(controller) : [];
@@ -728,6 +728,7 @@ export function createViewer(
   if (typeof ResizeObserver !== "undefined") {
     resizeObserver = new ResizeObserver(() => syncChrome());
     resizeObserver.observe(root);
+    resizeObserver.observe(seqNamesWrap);
   }
 
   async function exportPngBlob(dpi: 300 | 600 | 1200 = 300, overrides?: Partial<FigureSpec>): Promise<Blob> {

@@ -169,7 +169,7 @@ const FIGURE_SPEC_SCHEMA = {
     referenceRowId: { type: "string" },
     palette: {
       type: "string",
-      enum: ["clustal", "clustalx", "taylor", "zappo", "hydrophobicity", "charge", "polarity", "conservation", "identity", "blosum62", "monochrome"],
+      enum: ["clustal", "clustalx", "taylor", "zappo", "hydrophobicity", "charge", "polarity", "conservation", "identity", "blosum62", "monochrome", "nucleotide"],
     },
     tracks: { type: "array", items: { type: "string" } },
     logoHeightMode: { type: "string", enum: ["occupancy-weighted", "information-only"] },

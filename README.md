@@ -86,6 +86,8 @@ The built-in demo uses synthetic data. Import your own protein MSA to explore re
 
 ### 2. Embed in your application
 
+For linked scientific panels, dynamically import `mountMsa` from `seqloom/host`. It accepts binary data, an optional reference binding, a cancellation signal and a view snapshot. See the [Pi-Science integration guide](docs/pi-science.md) and [typed example](examples/pi-science.ts).
+
 The SDK can be controlled programmatically, regardless of the host framework. The example below assumes the package is available in your local project (see [local packaging](#local-packaging-preview)).
 
 ```html

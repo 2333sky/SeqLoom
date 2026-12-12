@@ -39,8 +39,8 @@ export function inspectorRenderer(inspector: HTMLElement, controller: ViewerCont
       }
     }
     const sInfo = el("div", "sl-col");
-    const nameEl = el("strong", "sl-cut", snap.rowName ?? (snap.column !== null ? `Column ${snap.column}` : "Site"));
-    if (snap.rowName) nameEl.title = snap.rowName;
+    const nameEl = el("strong", "", snap.rowName ?? (snap.column !== null ? `Column ${snap.column}` : "Site"));
+    nameEl.style.overflowWrap = "anywhere";
     const coordParts: string[] = [];
     if (snap.column !== null) coordParts.push(`Col ${snap.column}`);
     if (snap.residuePosition !== null) coordParts.push(`Res ${snap.residuePosition}`);
@@ -169,7 +169,8 @@ export function inspectorRenderer(inspector: HTMLElement, controller: ViewerCont
       const list = el("div", "sl-col");
       for (const e of snap.insertionEntries) {
         const item = el("div", "sl-row sl-ins");
-        const rName = el("span", "sl-cut", e.rowName);
+        const rName = el("span", "", e.rowName);
+        rName.style.overflowWrap = "anywhere";
         rName.title = `${e.rowId} (${e.rowName})`;
         item.append(rName, el("code", "", e.sequence));
         list.append(item);
