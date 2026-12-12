@@ -290,3 +290,26 @@ test("SL-AC07: OverlayCanvasRenderer renders selection, insertion boundary, hove
   assert.ok(Math.abs(target.scrollX - (1000 - 250)) < 1);
   assert.ok(Math.abs(target.scrollY - (5000 - 150)) < 1);
 });
+
+test("marker tracks draw one centered dot per visible position without labels at any zoom", () => {
+  const model = parseAlignment(">a\nACDEFG\n", {format:"fasta"});
+  const projection = buildProjection(model, {columnRanges:[[1,2],[5,6]]});
+  const track = {
+    schemaVersion:1, id:"variants", label:"Variants", provenance:{source:"test"},
+    binding:{coordinate:"match"}, data:{kind:"marker",items:[
+      {position:2,label:"C2A"}, {position:2,label:"C2G"}, {position:3,label:"hidden"}, {position:5,label:"F5K"},
+    ]},
+  };
+  for (const cellWidth of [4, 22, 40]) {
+    const viewport = new ViewportGeometry({viewportWidth:240,viewportHeight:60,cellWidth});
+    viewport.syncProjection(projection);
+    const dots = [], {ctx} = createMockCtx();
+    ctx.arc = (x,y) => dots.push([x,y]);
+    ctx.fill = () => {};
+    ctx.fillText = () => assert.fail("Marker labels belong in the inspector");
+    const renderer = new TracksCanvasRenderer();
+    renderer.render(ctx, {model,projection,viewport,bands:[{id:track.id,kind:"external",track,height:26}]});
+    assert.deepEqual(dots, [1,2].map(i => [viewport.colToViewportX(i)+cellWidth/2,13]));
+    renderer.dispose();
+  }
+});

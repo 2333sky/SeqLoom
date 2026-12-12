@@ -32,6 +32,7 @@ import {
 
 export interface SeqLoomViewerInstance {
   readonly controller: ViewerController;
+  readonly columnFilter: ReturnType<typeof mountColumnFilter>;
   readonly root: HTMLElement;
   dispatch(action: ViewerAction): void | Promise<unknown>;
   subscribe(listener: ViewerListener): () => void;
@@ -525,9 +526,12 @@ export function createViewer(
     themeBtn.textContent = "";
     themeBtn.append(icon(isDark ? I_SUN : I_MOON));
     sidebar.hidden = sidebarCollapsed || resolved !== "studio" || !features.sidebar;
-    inspector.hidden = inspectorCollapsed || !features.inspector;
+    // The desktop dock owns its width even when its contents are hidden.
+    inspector.hidden = !features.inspector || (resolved === "compact" && inspectorCollapsed);
+    inspector.style.visibility = inspectorCollapsed ? "hidden" : "";
     toggleSidebarBtn.dataset.active = String(!sidebar.hidden);
-    toggleInspectorBtn.dataset.active = String(!inspector.hidden);
+    toggleInspectorBtn.dataset.active = String(!inspectorCollapsed);
+    toggleInspectorBtn.setAttribute("aria-expanded", String(!inspectorCollapsed));
     updateZoom();
     syncCanvasSizes();
     scheduleRender(true, true, true);
@@ -775,6 +779,7 @@ export function createViewer(
 
   return {
     controller,
+    columnFilter,
     root,
     dispatch: disp,
     subscribe: (listener) => controller.subscribe(listener),

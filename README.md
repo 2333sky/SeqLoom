@@ -20,7 +20,7 @@ SeqLoom is a host-agnostic multiple sequence alignment (MSA) visualization and a
 <!-- studio-screenshots:start -->
 ### Studio — light theme
 
-![SeqLoom Studio light theme: three-column alignment viewer with sequence logo, conservation, labeled DMS variant tracks and a site inspector with annotation values](docs/assets/studio-light.png)
+![SeqLoom Studio light theme: three-column alignment viewer with sequence logo, conservation, DMS site markers and a site inspector with annotation values](docs/assets/studio-light.png)
 
 <details>
 <summary>Dark theme</summary>
@@ -39,7 +39,7 @@ Open **Workbench** to filter rows, select sites, import annotations, preview pub
 ## Why SeqLoom?
 
 - **Scientifically meaningful coordinates.** Match columns, biological residue positions and A3M insertion boundaries are distinct. Versioned alignment and sequence identities help prevent applying annotations to the wrong scientific object.
-- **Clean, interactive alignments.** Explore large MSAs with Canvas rendering, sequence logos, coverage, conservation, an auto-hiding minimap, filtering and a site inspector. The Apple-style interface uses system fonts, grouped cards, a translucent toolbar and light/dark themes. Annotation tracks render labeled variant pills (e.g. DMS `K11A`), and the inspector lists per-site values such as pLDDT and ΔΔG. Preserve A3M insertions without expanding the entire matrix.
+- **Clean, interactive alignments.** Explore large MSAs with Canvas rendering, sequence logos, coverage, conservation, an auto-hiding minimap, filtering and a site inspector. The Apple-style interface uses system fonts, grouped cards, a translucent toolbar and light/dark themes. Each site with one or more variants has a single dot. Click it to see all annotations and values in the inspector. Shift-click a range or Ctrl/Cmd-click individual columns, then choose Apply to filter. Preserve A3M insertions without expanding the entire matrix.
 - **Integrative annotations.** Overlay secondary structure, confidence scores, mutation markers and other external experimental or computational results with explicit coordinate bindings.
 - **Research-ready figures.** Export vector SVG and high-resolution PNG, including non-contiguous column selections, for manuscripts and presentations.
 - **Host-independent by design.** No dependency on Pi-Science, a specific UI framework or an agent runtime. All interfaces use the same scientific core.

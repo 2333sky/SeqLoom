@@ -60,7 +60,7 @@ export function inspectorRenderer(inspector: HTMLElement, controller: ViewerCont
       return tag;
     };
     const activeTracks = [...(model?.embeddedTracks ?? []), ...controller.externalTracks].filter((t) => t.visible !== false);
-    if (model && proj && snap.column !== null && activeTracks.length > 0) {
+    if (model && proj && snap.insertionBoundary !== null && activeTracks.length > 0) {
       const annCard = el("div", "sl-col sl-card");
       annCard.style.gap = "6px";
       annCard.append(el("h3", "sl-stitle", isZh ? "位点注释与变异" : "Annotations"));
@@ -77,29 +77,30 @@ export function inspectorRenderer(inspector: HTMLElement, controller: ViewerCont
             annCard.append(row);
             added++;
           }
-        } else if (pt.kind === "interval") {
+        } else if (pt.kind === "interval" && snap.column !== null) {
           for (const segment of pt.intervalSegments) {
             if (snap.column < segment.origStartCol || snap.column > segment.origEndCol) continue;
             annCard.append(el("div", "sl-ann", t.label + " · " + (segment.label ?? segment.category)));
             added++;
           }
         } else if (pt.kind === "marker") {
-          const here = pt.markerPoints.filter((m) => m.kind === "match" && m.origCol === snap.column);
+          const here = pt.markerPoints.filter((m) =>
+            m.kind === "match" ? m.origCol === snap.column : m.boundary === snap.insertionBoundary,
+          );
+          if (!here.length) continue;
           const unit = t.provenance?.units ? ` ${t.provenance.units}` : "";
 
           const head = el("div", "sl-row sl-head");
           head.append(el("span", "sl-muted", t.label), el("span", "sl-muted", `${here.length}/${pt.markerPoints.length}`));
           annCard.append(head);
-          if (here.length > 0) {
-            for (const m of here) {
-              const row = el("div", "sl-row sl-ann");
-              const col = m.item.color ?? "#d70015";
-              const left = el("strong", "sl-cut", m.item.label ?? `${m.item.residue ?? ""}${m.item.position}${m.item.alt ?? ""}`);
-              const mv = m.item.value;
-              const valStr = typeof mv === "number" ? `${mv > 0 ? "+" : ""}${mv.toFixed(1)}${unit}` : mv !== undefined ? `${mv}${unit}` : "hit";
-              row.append(left, mkTag(valStr, col, "sl-tag sl-mono"));
-              annCard.append(row);
-            }
+          for (const m of here) {
+            const row = el("div", "sl-row sl-ann");
+            const col = m.item.color ?? "#d70015";
+            const left = el("strong", "", m.item.label ?? `${m.item.residue ?? ""}${m.item.position}${m.item.alt ?? ""}`);
+            const mv = m.item.value;
+            const valStr = typeof mv === "number" ? `${mv > 0 ? "+" : ""}${mv.toFixed(1)}${unit}` : mv !== undefined ? `${mv}${unit}` : "hit";
+            row.append(left, mkTag(valStr, col, "sl-tag sl-mono"));
+            annCard.append(row);
           }
           added++;
         }

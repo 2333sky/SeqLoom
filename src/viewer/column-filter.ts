@@ -57,6 +57,13 @@ export function mountColumnFilter(host: HTMLElement, { controller, locale }: Col
   root.append(label, gapLabel, actions, error);
   host.append(root);
 
+  type CommitListener = (ranges: readonly (readonly [number, number])[] | undefined) => void;
+  const listeners = new Set<CommitListener>();
+  function setDraft(text: string) {
+    input.value = text;
+    input.removeAttribute("aria-invalid");
+    error.textContent = "";
+  }
   let previous: string | undefined;
   let previousGap: number | undefined;
   function sync(force = false) {
@@ -68,9 +75,8 @@ export function mountColumnFilter(host: HTMLElement, { controller, locale }: Col
       previousGap = filter.maxGapFraction;
       gap.value = String(previousGap ?? "");
       gap.removeAttribute("aria-invalid");
-      input.value = previous = value;
-      input.removeAttribute("aria-invalid");
-      error.textContent = "";
+      previous = value;
+      setDraft(value);
     }
   }
 
@@ -96,6 +102,7 @@ export function mountColumnFilter(host: HTMLElement, { controller, locale }: Col
     }
     controller.dispatch({ type: "setFilter", filter: { ...controller.filter, columnRanges: ranges, maxGapFraction: fraction ? Number(fraction) : undefined } });
     sync(true);
+    for (const listener of listeners) listener(ranges);
   }
 
   apply.onclick = () => commit(false);
@@ -115,9 +122,16 @@ export function mountColumnFilter(host: HTMLElement, { controller, locale }: Col
   });
   function dispose() {
     unsubscribe();
+    listeners.clear();
     apply.onclick = reset.onclick = input.onkeydown = gap.onkeydown = null;
     root.remove();
   }
   sync(true);
-  return { dispose };
+  return {
+    dispose, setDraft,
+    onCommit(listener: CommitListener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
 }

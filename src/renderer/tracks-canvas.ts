@@ -249,76 +249,33 @@ export class TracksCanvasRenderer {
               drawCalls++;
             }
           }
-        } else if (projected.kind === "interval" || projected.kind === "marker") {
-          const uiFont = '-apple-system,BlinkMacSystemFont,"Helvetica Neue","Liberation Sans",sans-serif';
-          ctx.textBaseline = "middle";
-          if (projected.kind === "interval") {
-            ctx.font = `600 10.5px ${uiFont}`;
-            ctx.textAlign = "center";
-            for (const seg of projected.intervalSegments) {
-              if (seg.endVisibleCol < colStart || seg.startVisibleCol >= colEnd) continue;
-              const sx = viewport.colToViewportX(Math.max(colStart, seg.startVisibleCol)) + 1.5;
-              const sw = Math.max(4, viewport.colToViewportX(Math.min(colEnd - 1, seg.endVisibleCol)) + cellW - sx - 1.5);
-              const sy = y + 3;
-              const sh = Math.max(6, h - 6);
-              const col = seg.color ?? accent;
-              ctx.fillStyle = mixTileHex(col, isDark, false);
-              fillPill(ctx, sx, sy, sw, sh, 6);
-              if (seg.label && sw >= 22 && sh >= 10) {
-                ctx.fillStyle = isDark ? "#f5f5f7" : col;
-                ctx.fillText(seg.label, sx + sw / 2, sy + sh / 2 + 0.5, sw - 8);
-              }
-              drawCalls++;
-            }
-          } else {
-            const groups = new Map<string, { cx: number; items: (typeof projected.markerPoints)[number][] }>();
-            for (const mp of projected.markerPoints) {
-              let cx: number | null = null;
-              let key = "";
-              if (mp.kind === "boundary" && mp.boundary !== undefined) {
-                cx = boundaryX(mp.boundary);
-                key = `b:${mp.boundary}`;
-              } else if (mp.visibleCol !== undefined && mp.visibleCol >= colStart && mp.visibleCol < colEnd) {
-                cx = viewport.colToViewportX(mp.visibleCol) + cellW / 2;
-                key = `c:${mp.visibleCol}`;
-              }
-              if (cx === null) continue;
-              const g = groups.get(key) ?? { cx, items: [] };
-              g.items.push(mp);
-              groups.set(key, g);
-            }
-            ctx.font = `600 10px ${uiFont}`;
-            for (const g of groups.values()) {
-              const lead = g.items[0];
-              const col = lead.item.color ?? (lead.kind === "boundary" ? insColor : "#ff3b30");
-              const lbl = lead.item.label ?? (lead.item.alt ? `${lead.item.residue ?? ""}${lead.item.position}${lead.item.alt}` : "");
-              if (cellW >= 14 && lbl) {
-                const text = g.items.length > 1 ? `${lbl} +${g.items.length - 1}` : lbl;
-                const pw = (typeof ctx.measureText === "function" ? ctx.measureText(text).width : text.length * 6) + 16;
-                const ph = Math.min(18, h - 6);
-                const px = Math.max(2, Math.min(vw - pw - 2, g.cx - pw / 2));
-                const py = y + (h - ph) / 2;
-                ctx.fillStyle = mixTileHex(col, isDark, false);
-                fillPill(ctx, px, py, pw, ph, ph / 2);
-                ctx.fillStyle = col;
-                ctx.beginPath();
-                ctx.arc(px + 7.5, py + ph / 2, 2.75, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = isDark ? "#f5f5f7" : col;
-                ctx.textAlign = "left";
-                ctx.fillText(text, px + 13, py + ph / 2 + 0.5);
-                drawCalls += 3;
-              } else {
-                for (let idx = 0; idx < g.items.length; idx++) {
-                  const mp = g.items[idx];
-                  ctx.fillStyle = mp.item.color ?? (mp.kind === "boundary" ? insColor : "#ff3b30");
-                  ctx.beginPath();
-                  ctx.arc(g.cx, Math.max(y + 6, y + h - 7 - idx * 8), 3.4, 0, Math.PI * 2);
-                  ctx.fill();
-                  drawCalls++;
-                }
-              }
-            }
+        } else if (projected.kind === "interval") {
+          for (const seg of projected.intervalSegments) {
+            if (seg.endVisibleCol < colStart || seg.startVisibleCol >= colEnd) continue;
+            const sx = viewport.colToViewportX(Math.max(colStart, seg.startVisibleCol)) + 1.5;
+            const sw = Math.max(4, viewport.colToViewportX(Math.min(colEnd - 1, seg.endVisibleCol)) + cellW - sx - 1.5);
+            ctx.fillStyle = mixTileHex(seg.color ?? accent, isDark, false);
+            fillPill(ctx, sx, y + 3, sw, Math.max(6, h - 6), 6);
+            drawCalls++;
+          }
+        } else if (projected.kind === "marker") {
+          // Draw presence once per site. The inspector keeps all records at that site.
+          const seen = new Set<number>();
+          const radius = Math.min(3.5, h / 3, Math.max(1, cellW / 3));
+          for (const point of projected.markerPoints) {
+            const vc = point.visibleCol;
+            const x = point.kind === "boundary" && point.boundary !== undefined
+              ? boundaryX(point.boundary)
+              : vc !== undefined && vc >= colStart && vc < colEnd
+                ? viewport.colToViewportX(vc) + cellW / 2
+                : null;
+            if (x === null || seen.has(x)) continue;
+            seen.add(x);
+            ctx.fillStyle = point.item.color ?? (point.kind === "boundary" ? insColor : "#ff3b30");
+            ctx.beginPath();
+            ctx.arc(x, y + h / 2, radius, 0, Math.PI * 2);
+            ctx.fill();
+            drawCalls++;
           }
         }
       }
