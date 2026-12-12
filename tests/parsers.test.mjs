@@ -224,3 +224,69 @@ test("SL-AC01: Duplicate names policy, malformed inputs, limits, and multi-slab 
   assert.equal(big.at(SLAB_ROWS, 2), "C");
   assert.equal(big.at(SLAB_ROWS * 2 + 51, 4), "E");
 });
+
+
+// A reader-only facade forces the fallback used by browsers without
+// ReadableStream.prototype[Symbol.asyncIterator], while retaining real
+// Web Streams reader semantics (including errors after releaseLock()).
+function readerOnly(stream) {
+  return { getReader: () => stream.getReader() };
+}
+
+test("Reader-only streams reach EOF without cancelling a released reader", async () => {
+  for (const format of ["a3m", "fasta", "auto"]) {
+    let cancelCalls = 0;
+    const input = format === "a3m"
+      ? ">query\nACDE\n>hit\nACggDE\n"
+      : ">query\nACDE\n>hit\nAC-E\n";
+    const bytes = new TextEncoder().encode(input);
+    const stream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(bytes.subarray(0, 5));
+        controller.enqueue(bytes.subarray(5));
+        controller.close();
+      },
+      cancel() { cancelCalls++; },
+    });
+
+    const model = await parseAlignmentStream(readerOnly(stream), { format });
+    assert.equal(model.rowCount, 2);
+    assert.equal(model.width, 4);
+    if (format === "a3m") assert.equal(model.getInsertionAt(1, 2), "gg");
+    assert.equal(cancelCalls, 0);
+    assert.equal(stream.locked, false);
+  }
+});
+
+test("Reader-only streams preserve a read error and release the lock", async () => {
+  const failure = new Error("source read failed");
+  const stream = new ReadableStream({
+    start(controller) { controller.error(failure); },
+  });
+  await assert.rejects(
+    () => parseAlignmentStream(readerOnly(stream), { format: "a3m" }),
+    (error) => error === failure,
+  );
+  assert.equal(stream.locked, false);
+});
+
+test("Aborting a pending reader-only stream cancels and releases it once", async () => {
+  let cancelCalls = 0;
+  const stream = new ReadableStream({
+    cancel() { cancelCalls++; },
+  });
+  const controller = new AbortController();
+  const parsing = parseAlignmentStream(readerOnly(stream), {
+    format: "a3m",
+    signal: controller.signal,
+  });
+  setImmediate(() => controller.abort());
+  await assert.rejects(
+    parsing,
+    (error) => error instanceof SeqLoomError && error.code === "CANCELLED",
+  );
+  // The abort path deliberately performs source cleanup asynchronously.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cancelCalls, 1);
+  assert.equal(stream.locked, false);
+});
