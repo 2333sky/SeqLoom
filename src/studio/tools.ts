@@ -56,6 +56,13 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   .sl-side-stack>section{display:flex;flex-direction:column;gap:6px;margin:6px}
   .sl-side-stack input[type=text]{width:100%}
   .sl-panel-tabs{display:flex;flex-wrap:wrap;gap:4px;padding:4px}.sl-panel-tabs button[aria-pressed=true]{color:var(--sl-accent)}
+  .sl-ruler canvas{cursor:pointer}
+  .sl-pick-actions{gap:8px;width:100%;min-width:0}
+  .sl-pick-actions output{flex:1}
+  .sl-pick-actions button{height:24px}
+  .sl-status:has(.sl-pick-actions:not([hidden]))>span{display:none}
+  .sl-column-filter[data-picked] button:first-child{background:var(--sl-accent);color:#fff}
+  .sl-column-filter[data-picked] input[aria-label]{box-shadow:inset 0 0 0 1px var(--sl-accent)}
   .sl-picks{position:absolute;inset:0;pointer-events:none}
   `,
   );
@@ -243,19 +250,66 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
       if (index >= 0) ctx.fillRect(vp.colToViewportX(index), 24, vp.cellWidth, 4);
     }
   }
-  function showPicks() {
+  const filterPanel = find(".sl-column-filter");
+  const stage = find(".sl-stage");
+  const hint = t(
+    "Shift selects a range. Ctrl or Cmd toggles a column. Apply to filter.",
+    "Shift 选范围，Ctrl 或 Cmd 增减列。点击“应用”筛选。",
+  );
+  ruler.title = hint;
+  // Keep Apply reachable in embedded/compact layouts and when the filter panel is collapsed.
+  const quick = el("div", "sl-row sl-pick-actions");
+  const summary = el("output", "sl-cut");
+  const [apply, reset] = Array.from(filterPanel.querySelectorAll("button"));
+  const quickApply = button(t("Apply", "应用"), () => apply.click());
+  quickApply.classList.add("sl-primary");
+  quick.append(summary, quickApply, button(t("Reset", "重置"), () => reset.click()));
+  quick.hidden = true;
+  find(".sl-status").append(quick);
+  function syncQuick() {
+    const pending = filterPanel.hasAttribute("data-picked");
+    const filtered = c.filter.columnRanges !== undefined;
+    quick.hidden = (!pending && !filtered) || filterPanel.getClientRects().length !== 0;
+    if (quick.hidden) return;
+    quickApply.hidden = !pending;
+    const text = pending ? positions.value : filterPanel.querySelector("input")!.value;
+    summary.textContent = summary.title = t("Columns ", "列 ") + text;
+  }
+  const filterObserver = new ResizeObserver(syncQuick);
+  filterObserver.observe(filterPanel);
+  function showPicks(draft = false) {
     positions.value = ranges(selected)
       .map(([a, b]) => (a === b ? a : a + "-" + b))
       .join(",");
     coordinates.value = "match";
+    if (draft) viewer.columnFilter.setDraft(positions.value);
+    filterPanel.toggleAttribute("data-picked", draft && selected.size > 0);
+    syncQuick();
     highlight();
   }
+  const offCommit = viewer.columnFilter.onCommit((applied) => {
+    // A reset or manual replacement must not leave a stale ruler selection.
+    filterPanel.removeAttribute("data-picked");
+    syncQuick();
+    if (!applied || JSON.stringify(applied) !== JSON.stringify(ranges(selected))) {
+      selected.clear();
+      anchor = undefined;
+      showPicks();
+    }
+  });
   const pick = (e: MouseEvent) => {
     if (!c.model || !c.projection) return;
-    const hit = c.viewport.pointToCell(e.offsetX, 0, c.model, c.projection);
+    const fromRuler = e.currentTarget === ruler;
+    const rect = (fromRuler ? ruler : stage).getBoundingClientRect();
+    const hit = c.viewport.pointToCell(e.clientX - rect.left, fromRuler ? 0 : e.clientY - rect.top, c.model, c.projection);
     if (!hit) return;
     const col = hit.origCol;
-    if (!e.metaKey && !e.ctrlKey) selected.clear();
+    const toggle = e.metaKey || e.ctrlKey;
+    if (!fromRuler && !toggle && !e.shiftKey) {
+      anchor = col;
+      return;
+    }
+    if (!toggle) selected.clear();
     if (e.shiftKey && anchor !== undefined) {
       for (const n of c.projection.visibleCols)
         if (n >= Math.min(anchor, col) && n <= Math.max(anchor, col)) selected.add(n);
@@ -264,20 +318,12 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
       else selected.add(col);
       anchor = col;
     }
-    c.selectFromUser({ kind: "column", column: col });
-    showPicks();
+    if (fromRuler) c.selectFromUser({ kind: "column", column: col });
+    showPicks(true);
   };
   ruler.addEventListener("click", pick);
-  sites.append(
-    el(
-      "p",
-      "",
-      t(
-        "Click the ruler. Shift selects a range. Ctrl or Cmd toggles a column.",
-        "点击标尺选择列。按住 Shift 选范围。按住 Ctrl 或 Cmd 增减列。",
-      ),
-    ),
-  );
+  stage.addEventListener("click", pick);
+  sites.append(el("p", "", hint));
   line(sites, field(t("Coordinates", "坐标"), coordinates), field(t("Sites or ranges", "位点或区间"), positions));
   function chooseSites() {
     const m = model(),
@@ -688,8 +734,6 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     ] as const) {
       rail.style.display = active.panels.some((item) => item.side === side && !item.hidden) ? "" : "none";
     }
-    if (right.children.length === 1 && right.firstChild === inspector && inspector.hidden)
-      right.style.display = "none";
     refreshSize();
   }
   let resizeFrame = 0;
@@ -778,13 +822,7 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
   );
   const observer = new MutationObserver((records) => {
     if (records.some((r) => r.target === root && r.oldValue !== root.dataset.presentation)) applyLayout();
-    right.style.display = Array.from(right.children).every(
-      (node) => node instanceof HTMLElement && (node.hidden || node.style.display === "none"),
-    )
-      ? "none"
-      : "";
   });
-  observer.observe(inspector, { attributeFilter: ["hidden"] });
   observer.observe(root, { attributeFilter: ["data-presentation"], attributeOldValue: true });
   function sync() {
     rowSearch.value = c.filter.nameQuery ?? "";
@@ -818,6 +856,7 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     if (event.type === "view.changed" && ["state.restore", "sort", "filter"].includes(event.reason)) {
       if (rowSearch.value.trim() !== (c.filter.nameQuery ?? "")) rowSearch.value = c.filter.nameQuery ?? "";
       rowSort.value = c.sort;
+      syncQuick();
     }
     if (event.type === "tracks.changed" && dialog.open) manage();
     if (event.type === "view.changed" && selected.size && !frame)
@@ -835,6 +874,12 @@ export function mountStudioTools(viewer: SeqLoomViewerInstance, locale: "zh" | "
     observer.disconnect();
     cancelAnimationFrame(frame);
     cancelAnimationFrame(resizeFrame);
+    filterObserver.disconnect();
+    quick.remove();
+    offCommit();
+    filterPanel.removeAttribute("data-picked");
+    ruler.removeAttribute("title");
+    stage.removeEventListener("click", pick);
     ruler.removeEventListener("click", pick);
     URL.revokeObjectURL(previewUrl);
     for (const node of [filters, tracks, exportPanel]) {

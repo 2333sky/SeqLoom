@@ -301,6 +301,75 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     assert.equal(val.svgStartsWithSvg, true);
     assert.equal(val.hasCanvas, true);
 
+    const pickAudit = await send("Runtime.evaluate", {
+      expression: `(async () => {
+        const v = window.__seqloomStudio, c = v.controller, vp = c.viewport;
+        const find = selector => v.root.querySelector(selector);
+        const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        const ruler = find(".sl-ruler canvas"), stage = find(".sl-stage"), tracks = find(".sl-tracks canvas");
+        const field = find(".sl-column-filter input");
+        const [apply, reset] = v.root.querySelectorAll(".sl-column-filter button");
+        const inspect = [...v.root.querySelectorAll(".sl-toggle")].find(b => b.textContent.trim() === "Inspector");
+        const click = (target, i, keys = {}) => {
+          const rect = target.getBoundingClientRect();
+          target.dispatchEvent(new MouseEvent("click", {bubbles:true,
+            clientX:rect.left + vp.colToViewportX(i-1) + vp.cellWidth/2,
+            clientY:rect.top + (target === tracks ? rect.height - 13 : 6), ...keys}));
+        };
+        const geometry = () => [stage.clientWidth,stage.querySelector("canvas").width,ruler.width,tracks.width,vp.viewportWidth,vp.scrollX];
+        const toggles = [];
+        for (const presentation of ["embedded","studio"]) {
+          v.dispatch({type:"setPresentation",presentation});
+          await frame();
+          const before = JSON.stringify(geometry());
+          inspect.click();
+          await frame();
+          const hidden = getComputedStyle(find(".sl-inspector")).visibility === "hidden";
+          const same = before === JSON.stringify(geometry());
+          inspect.click();
+          await frame();
+          toggles.push(hidden && same && before === JSON.stringify(geometry()) &&
+            getComputedStyle(find(".sl-inspector")).visibility === "visible");
+        }
+        click(tracks,6);
+        await frame();
+        const details = find(".sl-inspector").textContent;
+        const variants = ["D6N","D6A","-3.2","-2.9"].every(label => details.includes(label));
+        click(ruler,2);
+        click(ruler,4,{shiftKey:true});
+        click(ruler,8,{ctrlKey:true});
+        click(ruler,9,{metaKey:true});
+        click(ruler,9,{metaKey:true});
+        const draft = field.value, beforeApply = c.projection.visibleCols.length;
+        apply.click();
+        await frame();
+        const visible = [...c.projection.visibleCols];
+        reset.click();
+        const cleared = field.value;
+        click(stage,5,{ctrlKey:true});
+        click(stage,7,{shiftKey:true});
+        const fromMatrix = field.value;
+        reset.click();
+        v.dispatch({type:"setPresentation",presentation:"embedded"});
+        await frame();
+        click(ruler,3);
+        click(ruler,6,{ctrlKey:true});
+        const quick = find(".sl-pick-actions");
+        const quickText = quick.hidden ? null : quick.querySelector("output").textContent;
+        quick.querySelector("button").click();
+        const quickCols = [...c.projection.visibleCols];
+        quick.querySelectorAll("button")[1].click();
+        v.dispatch({type:"setPresentation",presentation:"studio"});
+        await frame();
+        return {toggles,variants,draft,beforeApply,visible,cleared,fromMatrix,quickText,quickCols};
+      })()`,
+      awaitPromise: true, returnByValue: true,
+    });
+    assert.equal(pickAudit.exceptionDetails,undefined,JSON.stringify(pickAudit.exceptionDetails));
+    assert.deepEqual(pickAudit.result.value,{
+      toggles:[true,true],variants:true,draft:"2-4,8",beforeApply:28,visible:[2,3,4,8],cleared:"",fromMatrix:"5-7",quickText:"Columns 3,6",quickCols:[3,6],
+    });
+
     const filterAudit = await send("Runtime.evaluate", {
       expression: `(async () => {
         const v = window.__seqloomStudio;
