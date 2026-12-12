@@ -67,7 +67,9 @@
     "build:studio": "node apps/studio/build-studio.mjs",
     "prepack": "npm run build && npm run build:studio",
     "bench:bundle": "node benchmarks/bundle-size.mjs",
-    "bench:browser": "node benchmarks/browser-bench.mjs"
+    "bench:browser": "node benchmarks/browser-bench.mjs",
+    "bench:safari": "node benchmarks/browser-bench.mjs --safari",
+    "test:package": "node scripts/verify-package.mjs"
   },
   "optionalDependencies": {
     "@resvg/resvg-js": "^2.6.2"
@@ -75,6 +77,10 @@
   "devDependencies": {
     "@types/node": "^22.15.0",
     "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
+    "pngjs": "^7.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "5.8.3"
   }
 }

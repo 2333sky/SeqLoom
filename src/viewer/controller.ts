@@ -218,7 +218,7 @@ export class ViewerController {
   }
 
   get externalTracks(): readonly TrackSpec[] {
-    return this.#externalTracks;
+    return [...this.#externalTracks];
   }
 
   subscribe(listener: ViewerListener): () => void {
@@ -332,12 +332,6 @@ export class ViewerController {
       this.#filter = {};
       this.#sort = "original";
 
-      if (model.source.format === "a3m" && model.totalInsertions > 0) {
-        this.#builtInTracks.add("insertion");
-      } else {
-        this.#builtInTracks.delete("insertion");
-      }
-
       this.#rebuildProjection();
       this.viewport.setScroll(0, 0);
       this.#loading = false;
@@ -352,8 +346,8 @@ export class ViewerController {
       this.#emitView("model.ready");
       return model;
     } catch (err) {
-      this.#loading = false;
-      if (!(err instanceof SeqLoomError && err.code === "CANCELLED")) {
+      if (gen === this.#generation) this.#loading = false;
+      if (gen === this.#generation && !(err instanceof SeqLoomError && err.code === "CANCELLED")) {
         this.#emit({
           type: "error",
           code: err instanceof SeqLoomError ? err.code : "INTERNAL_ERROR",
@@ -362,6 +356,14 @@ export class ViewerController {
       }
       throw err;
     }
+  }
+
+  /** Cancel a pending load without disposing the viewer or replacing its current model. */
+  cancelPendingLoad(): void {
+    if (this.#disposed || !this.#loading) return;
+    this.#generation++;
+    this.#loading = false;
+    this.#workerClient.cancel();
   }
 
   /** Updates container width without reloading the alignment or losing ViewState. */
@@ -763,6 +765,23 @@ export class ViewerController {
 
     this.#emitView("state.restore");
     return { applied, skipped, invalid };
+  }
+
+  /** Figure overrides for the current selection, intersected with the visible projection. */
+  selectionFigureOptions(): Partial<FigureSpec> {
+    const model = this.#model, projection = this.#projection, selection = this.#selection;
+    if (!model || !projection || !selection) throw new SeqLoomError("INVALID_ARGUMENT", "Select a row, column, or cell before exporting the selection");
+    if (selection.kind === "insertion-boundary") throw new SeqLoomError("INVALID_ARGUMENT", "Insertion boundaries cannot be exported as match columns");
+    const options: { rows?: FigureSpec["rows"]; columns?: FigureSpec["columns"] } = {};
+    if (selection.kind === "row" || selection.kind === "cell") {
+      if (!projection.visibleRows.includes(selection.origRow)) throw new SeqLoomError("INVALID_ARGUMENT", "Selected row is hidden by the current filter");
+      options.rows = { mode: "ids", ids: [model.rows[selection.origRow].id] };
+    }
+    if (selection.kind === "column" || selection.kind === "cell") {
+      if (!projection.visibleCols.includes(selection.column)) throw new SeqLoomError("INVALID_ARGUMENT", "Selected column is hidden by the current filter");
+      options.columns = { mode: "ranges", ranges: [[selection.column, selection.column]] };
+    }
+    return options;
   }
 
   /** Exports publication-quality SVG matching current ViewState & visible tracks. */

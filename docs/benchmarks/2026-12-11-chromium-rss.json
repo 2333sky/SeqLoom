@@ -1,0 +1,140 @@
+[
+  {
+    "dataset": "5000x2000",
+    "environment": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+      "platform": "Linux x86_64",
+      "hardwareConcurrency": 9,
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "viewport": [
+        1280,
+        800
+      ]
+    },
+    "slabs": 5,
+    "totalInsertions": 1000,
+    "syncParseMs": 540.7,
+    "syncSummaryMs": 78.1,
+    "realViewerWorkerE2E": {
+      "workerActive": true,
+      "firstPresentedFrameMs": 859.9,
+      "secondLoadMs": 840.3,
+      "independentModels": true,
+      "durationMs": 10032.9,
+      "frameIntervals": 601,
+      "meanFps": 59.9,
+      "rafIntervalMedianMs": 16.7,
+      "rafIntervalP95Ms": 16.7,
+      "selectionToNextFrameP95Ms": 12.9,
+      "longTasks": {
+        "count": 0,
+        "maxMs": 0
+      },
+      "peakJsHeapMiB": 37.8
+    },
+    "drawMicrobench": {
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 2.8,
+        "p95DrawMs": 3.1
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 2.2,
+        "p95DrawMs": 2.4
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 38.6,
+        "p95DrawMs": 103.1
+      },
+      "drawSpeedupCanvasVsSvg": 13.8
+    },
+    "jsHeapMiB": 37.8,
+    "browserProcessTreeMemory": {
+      "peakSummedRssMiB": 639.5,
+      "maxProcesses": 6,
+      "samples": 48,
+      "intervalMs": 250
+    },
+    "collector": {
+      "platform": "linux",
+      "kernel": "6.18.64",
+      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "logicalCpus": 9,
+      "totalMemoryMiB": 9967,
+      "node": "v24.24.0"
+    }
+  },
+  {
+    "dataset": "10000x2000",
+    "environment": {
+      "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.8127.0 Safari/537.36",
+      "platform": "Linux x86_64",
+      "hardwareConcurrency": 9,
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "viewport": [
+        1280,
+        800
+      ]
+    },
+    "slabs": 10,
+    "totalInsertions": 2000,
+    "syncParseMs": 1006,
+    "syncSummaryMs": 130.1,
+    "realViewerWorkerE2E": {
+      "workerActive": true,
+      "firstPresentedFrameMs": 1649.1,
+      "secondLoadMs": 1541,
+      "independentModels": true,
+      "durationMs": 10016.2,
+      "frameIntervals": 601,
+      "meanFps": 60,
+      "rafIntervalMedianMs": 16.7,
+      "rafIntervalP95Ms": 16.7,
+      "selectionToNextFrameP95Ms": 11.5,
+      "longTasks": {
+        "count": 0,
+        "maxMs": 0
+      },
+      "peakJsHeapMiB": 37.8
+    },
+    "drawMicrobench": {
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 2.6,
+        "p95DrawMs": 3.1
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 2.3,
+        "p95DrawMs": 2.5
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 31.7,
+        "p95DrawMs": 42.3
+      },
+      "drawSpeedupCanvasVsSvg": 12.2
+    },
+    "jsHeapMiB": 37.8,
+    "browserProcessTreeMemory": {
+      "peakSummedRssMiB": 952,
+      "maxProcesses": 6,
+      "samples": 54,
+      "intervalMs": 250
+    },
+    "collector": {
+      "platform": "linux",
+      "kernel": "6.18.64",
+      "cpuModel": "AMD EPYC 9V74 80-Core Processor",
+      "logicalCpus": 9,
+      "totalMemoryMiB": 9967,
+      "node": "v24.24.0"
+    }
+  }
+]

@@ -5,7 +5,7 @@ import {
   UPPER_MATCH_CODE,
 } from "../core/alphabet.ts";
 import { SeqLoomError } from "../core/errors.ts";
-import type { AlignmentModel } from "../core/model.ts";
+import type { AlignmentModel, ChainMetadataStatus } from "../core/model.ts";
 import { AlignmentBuilder, type RawInsertionInput } from "./builder.ts";
 import type { DuplicateNamePolicy, ParseLimits } from "./limits.ts";
 
@@ -47,6 +47,7 @@ export class A3mFastaStreamParser {
   #chainCardinality?: number[];
   #ignoredA3mDots = 0;
   #sawColabfoldHeader = false;
+  #invalidColabfoldHeader = false;
   #doneTargetBlock = false;
 
   constructor(options: A3mFastaParserOptions) {
@@ -107,8 +108,9 @@ export class A3mFastaStreamParser {
     if (this.#header === null && trimmed.startsWith("#")) {
       if (this.#format === "a3m") {
         const match = COLABFOLD_HEADER_RE.exec(trimmed);
+        if (this.#sawColabfoldHeader) this.#invalidColabfoldHeader = true;
+        this.#sawColabfoldHeader = true;
         if (match) {
-          this.#sawColabfoldHeader = true;
           this.#chainLengths = match[1].split(",").map((s) => Number.parseInt(s, 10));
           this.#chainCardinality = match[2].split(",").map((s) => Number.parseInt(s, 10));
           this.#builder.addDiagnostic({
@@ -119,6 +121,10 @@ export class A3mFastaStreamParser {
           });
           return;
         }
+        // Preserve the alignment even when a prospective multimer header is malformed.
+        this.#invalidColabfoldHeader = true;
+        this.#builder.addDiagnostic({ level: "warning", code: "COLABFOLD_INVALID_HEADER", message: `Invalid ColabFold header at line ${this.#lineNumber}` });
+        return;
       }
       this.#parseErr(`Unexpected comment at line ${this.#lineNumber}`, { line: this.#lineNumber });
     }
@@ -208,8 +214,21 @@ export class A3mFastaStreamParser {
       });
     }
 
-    if (this.#sawColabfoldHeader && this.#chainLengths) {
+    let chainMetadataStatus: ChainMetadataStatus = this.#sawColabfoldHeader ? "invalid" : "absent";
+    if (this.#sawColabfoldHeader && this.#chainLengths && this.#chainCardinality) {
       const sum = this.#chainLengths.reduce((acc, n) => acc + n, 0);
+      const validNumbers = [...this.#chainLengths, ...this.#chainCardinality].every(
+        (n) => Number.isSafeInteger(n) && n > 0 && n <= this.#limits.maxWidth,
+      );
+      const valid = !this.#invalidColabfoldHeader && validNumbers &&
+        this.#chainLengths.length === this.#chainCardinality.length &&
+        Number.isSafeInteger(sum) && sum === this.#builder.width;
+      chainMetadataStatus = valid ? "valid" : "invalid";
+      if (!valid) this.#builder.addDiagnostic({
+        level: "warning", code: "COLABFOLD_INVALID_METADATA",
+        message: "Multimer chain metadata is invalid; do not use it for chain mapping",
+        details: { chainLengths: this.#chainLengths, cardinality: this.#chainCardinality, width: this.#builder.width },
+      });
       if (sum !== this.#builder.width) {
         this.#builder.addDiagnostic({
           level: "warning",
@@ -225,6 +244,7 @@ export class A3mFastaStreamParser {
       blockIndex: this.#targetBlockIndex,
       chainLengths: this.#sawColabfoldHeader ? this.#chainLengths : undefined,
       chainCardinality: this.#sawColabfoldHeader ? this.#chainCardinality : undefined,
+      chainMetadataStatus,
       blockCount: this.#nonEmptyBlocks > 1 ? this.#nonEmptyBlocks : undefined,
     });
 
@@ -233,5 +253,5 @@ export class A3mFastaStreamParser {
 }
 
 export function isColabFoldHeader(line: string): boolean {
-  return COLABFOLD_HEADER_RE.test(line.trim());
+  return /^#\s*\d/.test(line.trim());
 }

@@ -1,4 +1,5 @@
 import type { PaletteName } from "../core/palettes.ts";
+import { SeqLoomError } from "../core/errors.ts";
 import type { TrackSpec } from "../core/tracks.ts";
 import { createViewer, type SeqLoomViewerInstance } from "../viewer/dom-viewer.ts";
 import type {
@@ -40,28 +41,65 @@ export interface SeqLoomReactProps {
 }
 
 /**
- * Creates a thin React component wrapper around `createViewer` using the host app's React instance.
- * Fixes P1 #10: loads initial source exactly once (no mount double-load), syncs tracks/themeTokens/props,
- * handles async errors cleanly, and disposes deterministically under React StrictMode.
+ * Creates a thin React wrapper using the host app's React instance.
+ * `worker`, `locale` and `features` are mount-time options. Source, format, tracks,
+ * theme, themeTokens, palette, presentation and callbacks are updated dynamically.
  */
 export function createSeqLoomReactComponent(React: ReactRuntimeLike) {
   return function SeqLoomViewer(props: SeqLoomReactProps): unknown {
     const containerRef = React.useRef<HTMLDivElement | null>(null);
     const viewerRef = React.useRef<SeqLoomViewerInstance | null>(null);
     const onEventRef = React.useRef(props.onEvent);
+    const latestPropsRef = React.useRef(props);
     const lastLoadedSourceRef = React.useRef<ViewerSourceInput | undefined>(undefined);
     const lastLoadedFormatRef = React.useRef<CreateViewerOptions["format"]>(undefined);
+    const readyRef = React.useRef(false);
+    const ownersRef = React.useRef(new WeakMap<TrackSpec, string>());
+    const sourceOwnersRef = React.useRef(new WeakMap<TrackSpec, { source: ViewerSourceInput; format: CreateViewerOptions["format"] }>());
     onEventRef.current = props.onEvent;
+    latestPropsRef.current = props;
+
+    const syncTracks = (v: SeqLoomViewerInstance): void => {
+      if (!readyRef.current || !v.controller.model) return;
+      const model = v.controller.model;
+      const tracks = latestPropsRef.current.tracks ?? [];
+      const nextIds = new Set(tracks.map((t) => t.id));
+      for (const existing of [...v.controller.externalTracks]) {
+        if (!nextIds.has(existing.id)) v.dispatch({ type: "track.remove", trackId: existing.id });
+      }
+      for (const track of tracks) {
+        try {
+          const binding = track.binding;
+          const verified = Boolean(binding.parsedSha256 ||
+            (binding.sourceSha256 && binding.sourceFormat && binding.blockIndex !== undefined) ||
+            (binding.coordinate === "residue" && binding.sequenceSha256));
+          const owner = ownersRef.current.get(track);
+          const sourceOwner = sourceOwnersRef.current.get(track);
+          const changedSource = sourceOwner && (sourceOwner.source !== latestPropsRef.current.source || sourceOwner.format !== latestPropsRef.current.format);
+          if (!verified && changedSource && owner !== model.source.parsedSha256) {
+            v.dispatch({ type: "track.remove", trackId: track.id });
+            throw new SeqLoomError("IDENTITY_MISMATCH", `Model-local track '${track.id}' belongs to a different alignment`);
+          }
+          v.dispatch({ type: "track.add", track });
+          ownersRef.current.set(track, model.source.parsedSha256);
+        } catch (err) {
+          // Also remove a previously installed track with this ID if the replacement is invalid.
+          v.dispatch({ type: "track.remove", trackId: track.id });
+          onEventRef.current?.({ type: "error", code: err instanceof SeqLoomError ? err.code : "INVALID_ARGUMENT", message: err instanceof Error ? err.message : String(err) });
+        }
+      }
+    };
 
     React.useEffect(() => {
       const el = containerRef.current;
       if (!el) return;
-      lastLoadedSourceRef.current = props.source;
-      lastLoadedFormatRef.current = props.format;
+      lastLoadedSourceRef.current = undefined;
+      lastLoadedFormatRef.current = undefined;
+      readyRef.current = false;
+      ownersRef.current = new WeakMap();
+      sourceOwnersRef.current = new WeakMap();
 
       const viewer = createViewer(el, {
-        source: props.source,
-        format: props.format,
         worker: props.worker,
         presentation: props.presentation,
         theme: props.theme,
@@ -69,14 +107,22 @@ export function createSeqLoomReactComponent(React: ReactRuntimeLike) {
         palette: props.palette,
         locale: props.locale,
         features: props.features,
-        tracks: props.tracks,
       });
       viewerRef.current = viewer;
-      const off = viewer.subscribe((ev) => onEventRef.current?.(ev));
+      const off = viewer.subscribe((ev) => {
+        if (ev.type === "model.ready" && ev.generation === viewer.controller.generation &&
+            latestPropsRef.current.source === lastLoadedSourceRef.current &&
+            latestPropsRef.current.format === lastLoadedFormatRef.current) {
+          readyRef.current = true;
+          syncTracks(viewer);
+        }
+        onEventRef.current?.(ev);
+      });
       props.onReady?.(viewer);
       return () => {
         off();
         viewer.dispose();
+        readyRef.current = false;
         viewerRef.current = null;
       };
     }, []);
@@ -90,7 +136,11 @@ export function createSeqLoomReactComponent(React: ReactRuntimeLike) {
       }
       lastLoadedSourceRef.current = props.source;
       lastLoadedFormatRef.current = props.format;
+      readyRef.current = false;
       if (props.source !== undefined) {
+        for (const track of props.tracks ?? []) {
+          if (!sourceOwnersRef.current.has(track)) sourceOwnersRef.current.set(track, { source: props.source, format: props.format });
+        }
         const res = v.dispatch({
           type: "load",
           source: props.source,
@@ -101,6 +151,8 @@ export function createSeqLoomReactComponent(React: ReactRuntimeLike) {
             // Errors are surfaced via onEvent({ type: "error", ... })
           });
         }
+      } else {
+        v.controller.cancelPendingLoad();
       }
     }, [props.source, props.format]);
 
@@ -130,24 +182,13 @@ export function createSeqLoomReactComponent(React: ReactRuntimeLike) {
 
     React.useEffect(() => {
       const v = viewerRef.current;
-      if (!v || !props.tracks || !v.controller.model) return;
-      const nextIds = new Set(props.tracks.map((t) => t.id));
-      for (const existing of v.controller.externalTracks) {
-        if (!nextIds.has(existing.id)) {
-          v.dispatch({ type: "track.remove", trackId: existing.id });
+      if (props.source !== undefined) {
+        for (const track of props.tracks ?? []) {
+          if (!sourceOwnersRef.current.has(track)) sourceOwnersRef.current.set(track, { source: props.source, format: props.format });
         }
       }
-      for (const t of props.tracks) {
-        try {
-          v.dispatch({ type: "track.add", track: t });
-        } catch (err) {
-          onEventRef.current?.({
-            type: "error",
-            code: "INVALID_ARGUMENT",
-            message: err instanceof Error ? err.message : String(err),
-          });
-        }
-      }
+      if (v && latestPropsRef.current.source === lastLoadedSourceRef.current &&
+          latestPropsRef.current.format === lastLoadedFormatRef.current) syncTracks(v);
     }, [props.tracks]);
 
     return React.createElement("div", {

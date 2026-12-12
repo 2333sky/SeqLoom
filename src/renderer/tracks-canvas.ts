@@ -2,8 +2,8 @@ import { LOG2_20 } from "../core/alphabet.ts";
 import type { AlignmentModel } from "../core/model.ts";
 import { logoLetterColor, type PaletteName } from "../core/palettes.ts";
 import type { Projection } from "../core/projection.ts";
-import { columnStatistics, type LogoHeightMode } from "../core/statistics.ts";
-import { projectTrack, type TrackSpec } from "../core/tracks.ts";
+import { columnStatistics, type ColumnStatistics, type LogoHeightMode } from "../core/statistics.ts";
+import { contiguousScalarRuns, projectTrack, type TrackSpec } from "../core/tracks.ts";
 import { LOGO_GLYPH_PATHS } from "../export/logo-paths.ts";
 import type { CompactColumnSummary } from "../worker/protocol.ts";
 import { mixTileHex } from "./matrix-canvas.ts";
@@ -58,6 +58,26 @@ function fillPill(ctx: CanvasRenderingContext2D, x: number, y: number, w: number
  */
 export class TracksCanvasRenderer {
   #path2dCache: Map<string, Path2D> | null = null;
+  #logoModel: AlignmentModel | null = null;
+  #logoMode: LogoHeightMode | null = null;
+  readonly #logoCache = new Map<number, ColumnStatistics>();
+
+  #logoStatistics(model: AlignmentModel, column: number, mode: LogoHeightMode): ColumnStatistics {
+    if (this.#logoModel !== model || this.#logoMode !== mode) {
+      this.#logoCache.clear();
+      this.#logoModel = model;
+      this.#logoMode = mode;
+    }
+    let stats = this.#logoCache.get(column);
+    if (stats) {
+      this.#logoCache.delete(column);
+    } else {
+      stats = columnStatistics(model, column, { logoMode: mode });
+    }
+    this.#logoCache.set(column, stats);
+    if (this.#logoCache.size > 256) this.#logoCache.delete(this.#logoCache.keys().next().value!);
+    return stats;
+  }
 
   #getLogoPath2D(residue: string): Path2D | null {
     if (typeof Path2D === "undefined") return null;
@@ -70,6 +90,11 @@ export class TracksCanvasRenderer {
 
   render(ctx: CanvasRenderingContext2D, opts: TracksRenderOptions): number {
     const { viewport, model, projection, bands, summary } = opts;
+    if (this.#logoModel && this.#logoModel !== model) {
+      this.#logoCache.clear();
+      this.#logoModel = null;
+      this.#logoMode = null;
+    }
     const dpr = viewport.dpr;
     const vw = viewport.viewportWidth;
     const totalH = bands.reduce((acc, b) => acc + b.height, 0);
@@ -120,7 +145,7 @@ export class TracksCanvasRenderer {
       if (band.kind === "logo") {
         const usableH = h - 10;
         for (let vc = colStart; vc < colEnd; vc++) {
-          const stats = columnStatistics(model, projection.visibleCols[vc], { logoMode });
+          const stats = this.#logoStatistics(model, projection.visibleCols[vc], logoMode);
           if (stats.logo.length === 0) continue;
           const x = viewport.colToViewportX(vc);
           let stackBottom = y + h - 5;
@@ -181,21 +206,11 @@ export class TracksCanvasRenderer {
               drawCalls++;
             }
           } else if (projected.display === "line") {
-            const runs: [number, number][][] = [];
-            let cur: [number, number][] = [];
-            let prevVc = -2;
-            for (const pt of projected.scalarMatchPoints) {
-              if (pt.visibleCol < colStart || pt.visibleCol >= colEnd) continue;
-              const px = viewport.colToViewportX(pt.visibleCol) + cellW / 2;
-              const py = y + h - 4 - clamp01((pt.value - lo) / span) * (h - 9);
-              if (pt.visibleCol !== prevVc + 1 && cur.length) {
-                runs.push(cur);
-                cur = [];
-              }
-              cur.push([px, py]);
-              prevVc = pt.visibleCol;
-            }
-            if (cur.length) runs.push(cur);
+            const points = projected.scalarMatchPoints.filter((pt) => pt.visibleCol >= colStart && pt.visibleCol < colEnd);
+            const runs = contiguousScalarRuns(points).map((run) => run.map((pt): [number, number] => [
+              viewport.colToViewportX(pt.visibleCol) + cellW / 2,
+              y + h - 4 - clamp01((pt.value - lo) / span) * (h - 9),
+            ]));
 
             ctx.strokeStyle = accent;
             ctx.lineWidth = 1.8;
@@ -204,6 +219,14 @@ export class TracksCanvasRenderer {
               pts.forEach(([px, py], i) => (move && !i ? ctx.moveTo(px, py) : ctx.lineTo(px, py)));
             };
             for (const run of runs) {
+              if (run.length === 1) {
+                ctx.fillStyle = accent;
+                ctx.beginPath();
+                ctx.arc(run[0][0], run[0][1], 2, 0, Math.PI * 2);
+                ctx.fill();
+                drawCalls++;
+                continue;
+              }
               if (run.length >= 2) {
                 ctx.fillStyle = isDark ? "rgba(10,132,255,0.14)" : "rgba(0,122,255,0.09)";
                 ctx.beginPath();
@@ -302,5 +325,12 @@ export class TracksCanvasRenderer {
     }
 
     return drawCalls;
+  }
+
+  dispose(): void {
+    this.#logoCache.clear();
+    this.#logoModel = null;
+    this.#logoMode = null;
+    this.#path2dCache = null;
   }
 }

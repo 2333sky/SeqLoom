@@ -77,7 +77,7 @@ export function computeCompactColumnSummary(model: AlignmentModel): CompactColum
   let insertionFrequency: Float32Array | null = null;
   if (model.source.format === "a3m") {
     insertionFrequency = new Float32Array(width + 1);
-    const { afterCol, totalInsertions } = model.insertionStore;
+    const { afterCol, totalInsertions } = model.borrowInsertionStoreUnsafe();
     const invTotal = 1 / total;
     for (let i = 0; i < totalInsertions; i++) {
       insertionFrequency[afterCol[i]] += invTotal;

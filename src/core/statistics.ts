@@ -241,7 +241,7 @@ export function insertionStatistics(
   const total = model.rowCount;
   if (model.source.format !== "a3m") return noInsStats(boundary, total);
 
-  const { rowPtr, afterCol, strOffset } = model.insertionStore;
+  const { rowPtr, afterCol, strOffset } = model.borrowInsertionStoreUnsafe();
   let affected = 0;
   let totalLen = 0;
   let maxLength = 0;
@@ -286,7 +286,7 @@ export function allInsertionStatistics(model: AlignmentModel): InsertionBoundary
   const affected = new Uint32Array(count);
   const sumLen = new Float64Array(count);
   const maxLen = new Uint32Array(count);
-  const { afterCol, strOffset, totalInsertions } = model.insertionStore;
+  const { afterCol, strOffset, totalInsertions } = model.borrowInsertionStoreUnsafe();
 
   for (let i = 0; i < totalInsertions; i++) {
     const b = afterCol[i];

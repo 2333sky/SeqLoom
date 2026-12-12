@@ -1,0 +1,1198 @@
+{
+  "generator": "Biopython AlignIO 1.86",
+  "fixtures": [
+    {
+      "path": "tests/fixtures/hmmer/globins4.sto",
+      "format": "stockholm",
+      "sourceSha256": "8ebe534e622a992224c48f7c166accdf68a0aabfaed26c915932d56434656a85",
+      "rowCount": 4,
+      "width": 171,
+      "rows": [
+        {
+          "id": "HBB_HUMAN",
+          "alignedSha256": "5e4174f19e0653373571e369715ab8456a6f1007fdedd68d9ac96e7798f61e54",
+          "sequenceSha256": "f01c9c95659c68488313db7ec922b165fcced63b80efd673e5410e311d20f60e",
+          "residueLength": 146,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "H",
+              "residue": 2
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 38
+            },
+            {
+              "column": 100,
+              "symbol": "G",
+              "residue": 83
+            },
+            {
+              "column": 171,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "HBA_HUMAN",
+          "alignedSha256": "af0a4a55a6ce6283a91457d40943cfaa7e890d680f5bf448e459e1673546e8b1",
+          "sequenceSha256": "625c708d1e51d4df14c88a2fc08ec59355f96b51c0ea7a0a5eb5a910b92a0675",
+          "residueLength": 141,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 1
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 39
+            },
+            {
+              "column": 100,
+              "symbol": "N",
+              "residue": 78
+            },
+            {
+              "column": 171,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "MYG_PHYCA",
+          "alignedSha256": "ccf22283bc078256b43edda6f51a65b83a9aef9888245ec0832404f44e30a387",
+          "sequenceSha256": "4e1e5bdd96abfd0c314159fd2797177dfc06ef65103f9f7eda3489f61ca98353",
+          "residueLength": 153,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 1
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 39
+            },
+            {
+              "column": 100,
+              "symbol": "A",
+              "residue": 84
+            },
+            {
+              "column": 171,
+              "symbol": "G",
+              "residue": 153
+            }
+          ]
+        },
+        {
+          "id": "GLB5_PETMA",
+          "alignedSha256": "3ce314e7d1becbc7265302df63ec3e69beb5a086094dba3814813d8c3e08fd7e",
+          "sequenceSha256": "a0c022086c41dfd75244f8f63609a0624156bce0b6e9085f91f3f20645ddfa0b",
+          "residueLength": 149,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "P",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "P",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "A",
+              "residue": 48
+            },
+            {
+              "column": 100,
+              "symbol": "M",
+              "residue": 96
+            },
+            {
+              "column": 171,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        }
+      ],
+      "columns": [
+        {
+          "column": 1,
+          "symbols": {
+            "-": 3,
+            "P": 1
+          }
+        },
+        {
+          "column": 10,
+          "symbols": {
+            "H": 1,
+            "P": 1,
+            "V": 2
+          }
+        },
+        {
+          "column": 50,
+          "symbols": {
+            "A": 1,
+            "T": 3
+          }
+        },
+        {
+          "column": 100,
+          "symbols": {
+            "A": 1,
+            "G": 1,
+            "M": 1,
+            "N": 1
+          }
+        },
+        {
+          "column": 171,
+          "symbols": {
+            "-": 3,
+            "G": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "tests/fixtures/biopython/protein.aln",
+      "format": "clustal",
+      "sourceSha256": "61cf11d97a68848248f78677228319bbede85cbd7f5a0c1f299c61369e9b6a19",
+      "rowCount": 20,
+      "width": 411,
+      "rows": [
+        {
+          "id": "gi|14150838|gb|AAK54648.1|AF37",
+          "alignedSha256": "829890a2e12104a1eed57d87f076e35dad2be36419b02209fdafb72622236711",
+          "sequenceSha256": "59b74a6735c6fd984173146ad4bdb00b25447b83f82cddabe2f42247136d2566",
+          "residueLength": 184,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 50,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 100,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644515|sp|Q9MBB1|CHSY_EQU",
+          "alignedSha256": "3fd72e4043b147c186cbcb73a3ace9cdea0f3682b60a396500c654345f928bab",
+          "sequenceSha256": "683731fb6ed54210e88e0d360e225913682532fa123f6ea5dbf009fe26ddbd65",
+          "residueLength": 405,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "M",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "A",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 50
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 100
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13774971|gb|AAK39113.1|AF35",
+          "alignedSha256": "cc026ccde9699f9772e81c03aeb78adcebe6f276be064e2fa6747d2b4ac4117b",
+          "sequenceSha256": "b22c5926307d27526f6d80b46d0ef3330dc92b2bb6e971a50b7c288e1053d5fe",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13774967|gb|AAK39111.1|AF35",
+          "alignedSha256": "fe74f8949a295a73cdc00738cbc8e6e5f21be006b9870c0365ae182bd56004bb",
+          "sequenceSha256": "2b8201ff7b90e03f37b1e1a160441d77cd5a457559d9f45798813b3f24fe238b",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13774975|gb|AAK39115.1|AF35",
+          "alignedSha256": "fe74f8949a295a73cdc00738cbc8e6e5f21be006b9870c0365ae182bd56004bb",
+          "sequenceSha256": "2b8201ff7b90e03f37b1e1a160441d77cd5a457559d9f45798813b3f24fe238b",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13774965|gb|AAK39110.1|AF35",
+          "alignedSha256": "b5610420727488ca4bac3885d9003d36992f1f2a4b577741977532aae68f0c99",
+          "sequenceSha256": "c2aa6066403effc9d9abaf75a05f8f7b87deb852135cd385c5064825cce58aab",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13774973|gb|AAK39114.1|AF35",
+          "alignedSha256": "db95425bcd1f075105d6a14b63ec54b16d465155c4c14f7196d4788d0fb48902",
+          "sequenceSha256": "6833cf8e7f664c107c305a1be6a5e55470ec153ca345a3ff2fd7ab79ebc3af8c",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13774969|gb|AAK39112.1|AF35",
+          "alignedSha256": "fa7aff80b0eeaed0802f459ed9b69fcdb90bc15cb2df37f758e8fd2ba203926d",
+          "sequenceSha256": "95027090f97950dc2c1686f07fc30b0ce2ba06b7ba88c52a9f2c9353a3c011df",
+          "residueLength": 368,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13919613|gb|AAK33142.1|",
+          "alignedSha256": "c5fec0f90f1090814496c89ba233bf8b75456a40fa7eb4af0de3713b40868c06",
+          "sequenceSha256": "5b9db409d91237f558847b47af95c64634f32377b1de617b2d13f87dcf682229",
+          "residueLength": 84,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 9
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 59
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13919597|gb|AAK33134.1|",
+          "alignedSha256": "13366742722a06a293193f893840cc123dc7cb1e15ed9aabeef9bb64128f1ca6",
+          "sequenceSha256": "ae9a3471b7ef7589d82ebcee9565e063fd06a2214dc7a546e4bf4c1753342efe",
+          "residueLength": 84,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 9
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 59
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13925890|gb|AAK49457.1|",
+          "alignedSha256": "0430cf90a655561e7362044ce0466aba210f6e7148945ceac307e3fde6fb1c4c",
+          "sequenceSha256": "9a85a369c5aad74d29f66483a679d4c68ae6a3fe8147100c08c24ecf4e16e9dd",
+          "residueLength": 389,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644514|sp|Q9MB41|CHS2_IPO",
+          "alignedSha256": "65e9af90d6a2ca1dde443a9a816e69f4a6d3175145c00cf8911c1144118a1457",
+          "sequenceSha256": "25ed99808bcb0c6774488cf521f4e01fbb22c3ea03336c6fc8163975c902c7a7",
+          "residueLength": 393,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644512|sp|Q9MB39|CHS4_IPO",
+          "alignedSha256": "5dda3afac440350f99118fd63b15b564f7f5465db5d33d309fffe22886e27903",
+          "sequenceSha256": "8eaf1eb0b86fae9c5896543c971603d76d0f8aa874045a35a7459d30cb4f7771",
+          "residueLength": 393,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644509|sp|Q9MB36|CHS8_IPO",
+          "alignedSha256": "0c64e76766a1744c8593aeca9a785e8d491aece1273dcdb937f8ad7fc140e542",
+          "sequenceSha256": "63e9fad3a6dd4860bc42bdc39d355cbdf4f6494c016761e65f3d5dbb625b3a6e",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644511|sp|Q9MB38|CHS6_IPO",
+          "alignedSha256": "d4425a70d531f886324152490268e46f717db8cdef39821d7ea953617ae903e2",
+          "sequenceSha256": "33645fa4b4ba9af90ebbaad44129ef8792ee6e87d9530cf4aced4d34ada38a91",
+          "residueLength": 393,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644510|sp|Q9MB37|CHS7_IPO",
+          "alignedSha256": "d87526b062b9760ea3792720ca053e3380804fb03f63fdedc67530db03e78b5b",
+          "sequenceSha256": "a30978e8a36f133796f7e33ba9d954670276e3a0191ee3e36d342cbf38c43b9b",
+          "residueLength": 393,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|12644513|sp|Q9MB40|CHS3_IPO",
+          "alignedSha256": "fbc11498b6342d4ffefd1c09255d460445e47cf0f58996480e71dfb7a9eceb4e",
+          "sequenceSha256": "c5db6f48036f3653132d51d4cacb6e733c14975a2e72a251117ab57ea188addc",
+          "residueLength": 388,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 4
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 44
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 94
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13936397|dbj|BAB47195.1|",
+          "alignedSha256": "4601bf029c66d0c1e0752a7f4772f995ebcc7d81ea2ece40cb7db6ab3d368c3e",
+          "sequenceSha256": "5df90cd4f859ad5493989849b721a4663f26c2fb449277602ec895e4814cc6d7",
+          "residueLength": 394,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 6
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 46
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 96
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13936395|dbj|BAB47194.1|",
+          "alignedSha256": "4601bf029c66d0c1e0752a7f4772f995ebcc7d81ea2ece40cb7db6ab3d368c3e",
+          "sequenceSha256": "5df90cd4f859ad5493989849b721a4663f26c2fb449277602ec895e4814cc6d7",
+          "residueLength": 394,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 6
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 46
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 96
+            },
+            {
+              "column": 411,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "gi|13936399|dbj|BAB47196.1|",
+          "alignedSha256": "ce728aca710fb9a1385dff48bd5952f4d3c399629ba96a55d5d9e73964ff6e2f",
+          "sequenceSha256": "a0cf861bb7d7756948269ed4009cf11a061c1038b21d72959a6ff8a8688146e5",
+          "residueLength": 399,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 7
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 47
+            },
+            {
+              "column": 100,
+              "symbol": "R",
+              "residue": 97
+            },
+            {
+              "column": 411,
+              "symbol": "T",
+              "residue": 399
+            }
+          ]
+        }
+      ],
+      "columns": [
+        {
+          "column": 1,
+          "symbols": {
+            "-": 19,
+            "M": 1
+          }
+        },
+        {
+          "column": 10,
+          "symbols": {
+            "-": 3,
+            "A": 1,
+            "V": 16
+          }
+        },
+        {
+          "column": 50,
+          "symbols": {
+            "-": 1,
+            "T": 19
+          }
+        },
+        {
+          "column": 100,
+          "symbols": {
+            "-": 1,
+            "R": 19
+          }
+        },
+        {
+          "column": 411,
+          "symbols": {
+            "-": 19,
+            "T": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "tests/fixtures/hmmer/globins4.clustal",
+      "format": "clustal",
+      "sourceSha256": "9142228382a2466878f25610a8e7fe7f589d3ba40b2d655b362b5d7e00724475",
+      "rowCount": 4,
+      "width": 171,
+      "rows": [
+        {
+          "id": "HBB_HUMAN",
+          "alignedSha256": "5e4174f19e0653373571e369715ab8456a6f1007fdedd68d9ac96e7798f61e54",
+          "sequenceSha256": "f01c9c95659c68488313db7ec922b165fcced63b80efd673e5410e311d20f60e",
+          "residueLength": 146,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "H",
+              "residue": 2
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 38
+            },
+            {
+              "column": 100,
+              "symbol": "G",
+              "residue": 83
+            },
+            {
+              "column": 171,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "HBA_HUMAN",
+          "alignedSha256": "af0a4a55a6ce6283a91457d40943cfaa7e890d680f5bf448e459e1673546e8b1",
+          "sequenceSha256": "625c708d1e51d4df14c88a2fc08ec59355f96b51c0ea7a0a5eb5a910b92a0675",
+          "residueLength": 141,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 1
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 39
+            },
+            {
+              "column": 100,
+              "symbol": "N",
+              "residue": 78
+            },
+            {
+              "column": 171,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        },
+        {
+          "id": "MYG_PHYCA",
+          "alignedSha256": "ccf22283bc078256b43edda6f51a65b83a9aef9888245ec0832404f44e30a387",
+          "sequenceSha256": "4e1e5bdd96abfd0c314159fd2797177dfc06ef65103f9f7eda3489f61ca98353",
+          "residueLength": 153,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "-",
+              "residue": null
+            },
+            {
+              "column": 10,
+              "symbol": "V",
+              "residue": 1
+            },
+            {
+              "column": 50,
+              "symbol": "T",
+              "residue": 39
+            },
+            {
+              "column": 100,
+              "symbol": "A",
+              "residue": 84
+            },
+            {
+              "column": 171,
+              "symbol": "G",
+              "residue": 153
+            }
+          ]
+        },
+        {
+          "id": "GLB5_PETMA",
+          "alignedSha256": "3ce314e7d1becbc7265302df63ec3e69beb5a086094dba3814813d8c3e08fd7e",
+          "sequenceSha256": "a0c022086c41dfd75244f8f63609a0624156bce0b6e9085f91f3f20645ddfa0b",
+          "residueLength": 149,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "P",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "P",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "A",
+              "residue": 48
+            },
+            {
+              "column": 100,
+              "symbol": "M",
+              "residue": 96
+            },
+            {
+              "column": 171,
+              "symbol": "-",
+              "residue": null
+            }
+          ]
+        }
+      ],
+      "columns": [
+        {
+          "column": 1,
+          "symbols": {
+            "-": 3,
+            "P": 1
+          }
+        },
+        {
+          "column": 10,
+          "symbols": {
+            "H": 1,
+            "P": 1,
+            "V": 2
+          }
+        },
+        {
+          "column": 50,
+          "symbols": {
+            "A": 1,
+            "T": 3
+          }
+        },
+        {
+          "column": 100,
+          "symbols": {
+            "A": 1,
+            "G": 1,
+            "M": 1,
+            "N": 1
+          }
+        },
+        {
+          "column": 171,
+          "symbols": {
+            "-": 3,
+            "G": 1
+          }
+        }
+      ]
+    },
+    {
+      "path": "tests/fixtures/biopython/pfam2.seed.txt",
+      "format": "stockholm",
+      "sourceSha256": "14b0b8477a81f291a23cc77d1b547c895712e09d106c40e4651ce2c953007e8a",
+      "rowCount": 3,
+      "width": 59,
+      "rows": [
+        {
+          "id": "DN7_METS5/4-61",
+          "alignedSha256": "062fec0729e2a26e91294ba0d28e5504f3ef1a51d4f5b3691cb157c2e643d4d9",
+          "sequenceSha256": "f5af5e987cb94c07c7e3af2b8525222c5bac0047443bdcf9f919a0be9f2d8c8a",
+          "residueLength": 58,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "K",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "D",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "P",
+              "residue": 49
+            },
+            {
+              "column": 59,
+              "symbol": "K",
+              "residue": 58
+            }
+          ]
+        },
+        {
+          "id": "DN7A_SACS2/3-61",
+          "alignedSha256": "9f79a124ab4b7932d53643cbfd2b961a8424ed2ff33856c7f54e8c6eb6287daa",
+          "sequenceSha256": "9f79a124ab4b7932d53643cbfd2b961a8424ed2ff33856c7f54e8c6eb6287daa",
+          "residueLength": 59,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "T",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "E",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "P",
+              "residue": 50
+            },
+            {
+              "column": 59,
+              "symbol": "K",
+              "residue": 59
+            }
+          ],
+          "secondaryStructure": "EEEEESSSSEEEEETTTEEEEEESSSSEEEEEE-SSSSEEEEEEETTTS-CHHHHHHTT"
+        },
+        {
+          "id": "DN7E_SULAC/3-60",
+          "alignedSha256": "78e8a1482ce495944c27b6985811bc7a266c1a180d9055d17d10222b0119fff5",
+          "sequenceSha256": "9bfae50171069ddc37e4c8a54eef9c5e29b1b3f6fea9ccd664bf70c461e70134",
+          "residueLength": 58,
+          "coordinates": [
+            {
+              "column": 1,
+              "symbol": "K",
+              "residue": 1
+            },
+            {
+              "column": 10,
+              "symbol": "E",
+              "residue": 10
+            },
+            {
+              "column": 50,
+              "symbol": "P",
+              "residue": 49
+            },
+            {
+              "column": 59,
+              "symbol": "R",
+              "residue": 58
+            }
+          ]
+        }
+      ],
+      "columns": [
+        {
+          "column": 1,
+          "symbols": {
+            "K": 2,
+            "T": 1
+          }
+        },
+        {
+          "column": 10,
+          "symbols": {
+            "D": 1,
+            "E": 2
+          }
+        },
+        {
+          "column": 50,
+          "symbols": {
+            "P": 3
+          }
+        },
+        {
+          "column": 59,
+          "symbols": {
+            "K": 2,
+            "R": 1
+          }
+        }
+      ],
+      "secondaryStructureConsensus": "EEEEESSSSEEEEETTTEEEEEESSSSEEEEEE-SSSSEEEEEEETTTS-CHHHHHHTT"
+    }
+  ]
+}

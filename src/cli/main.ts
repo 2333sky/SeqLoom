@@ -198,6 +198,7 @@ export async function runCli(argv: string[]): Promise<number> {
         blockIndex: model.source.blockIndex,
         chainLengths: model.source.chainLengths ?? null,
         chainCardinality: model.source.chainCardinality ?? null,
+        chainMetadataStatus: model.source.chainMetadataStatus,
         blockCount: model.source.blockCount ?? 1,
         embeddedTracks: model.embeddedTracks.map((t) => ({ id: t.id, label: t.label, kind: t.data.kind })),
         diagnostics: model.diagnostics,

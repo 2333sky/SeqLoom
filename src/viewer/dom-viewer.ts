@@ -1,10 +1,12 @@
 import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
 import { projectTrack } from "../core/tracks.ts";
-import type { FigureSpec } from "../export/figure-spec.ts";
+import { SeqLoomError } from "../core/errors.ts";
+import { DEFAULT_EXPORT_LIMITS, type FigureSpec } from "../export/figure-spec.ts";
 import { injectPngPhysChunk } from "../export/png.ts";
 import type { SvgExportResult } from "../export/svg.ts";
 import { MatrixCanvasRenderer, mixTileHex } from "../renderer/matrix-canvas.ts";
+import { MonochromeGlyphAtlas } from "../renderer/glyph-atlas.ts";
 import { MinimapCanvasRenderer, minimapPointToScroll } from "../renderer/minimap-canvas.ts";
 import { OverlayCanvasRenderer } from "../renderer/overlay-canvas.ts";
 import { TracksCanvasRenderer, type TrackBandRenderSpec } from "../renderer/tracks-canvas.ts";
@@ -33,7 +35,7 @@ export interface SeqLoomViewerInstance {
   exportState(): ViewStateV1;
   restoreState(snapshot: ViewStateV1): StateRestoreReport;
   exportSvg(overrides?: Partial<FigureSpec>): SvgExportResult;
-  exportPngBlob(dpi?: 300 | 600, overrides?: Partial<FigureSpec>): Promise<Blob>;
+  exportPngBlob(dpi?: 300 | 600 | 1200, overrides?: Partial<FigureSpec>): Promise<Blob>;
   dispose(): void;
 }
 
@@ -194,12 +196,42 @@ function mkField(label: string, control: HTMLElement): HTMLDivElement {
 }
 
 function sizeCanvas(c: HTMLCanvasElement, w: number, h: number, dpr: number, setStyle = true): void {
-  c.width = Math.round(w * dpr);
-  c.height = Math.round(h * dpr);
+  const physicalWidth = Math.round(w * dpr);
+  const physicalHeight = Math.round(h * dpr);
+  // Reassigning either dimension clears the canvas and resets the context even
+  // when the value is unchanged. Avoid that expensive work on routine updates.
+  if (c.width !== physicalWidth) c.width = physicalWidth;
+  if (c.height !== physicalHeight) c.height = physicalHeight;
   if (setStyle) {
     c.style.width = `${w}px`;
     c.style.height = `${h}px`;
   }
+}
+
+/** Some virtual GPU drivers cannot read or encode an accelerated 2D canvas.
+ * Switch only when a normal 1-pixel canvas fails and the readback hint works.
+ * If neither is readable (for example, privacy restrictions), retain defaults.
+ */
+function chooseCanvasContextOptions(): CanvasRenderingContext2DSettings | undefined {
+  const readable = (options?: CanvasRenderingContext2DSettings): boolean => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    try {
+      const context = canvas.getContext("2d", options);
+      if (!context) return false;
+      context.fillStyle = "#ff0000";
+      context.fillRect(0, 0, 1, 1);
+      const pixel = context.getImageData(0, 0, 1, 1).data;
+      return pixel[0] === 255 && pixel[1] === 0 && pixel[2] === 0 && pixel[3] === 255;
+    } catch {
+      return false;
+    } finally {
+      canvas.width = canvas.height = 0;
+    }
+  };
+  if (readable()) return undefined;
+  const readback = { willReadFrequently: true };
+  return readable(readback) ? readback : undefined;
 }
 
 function fillSelect(sel: HTMLSelectElement, entries: readonly (readonly [string, string])[]): void {
@@ -275,10 +307,12 @@ export function createViewer(
 
   const vp = controller.viewport;
   const disp = (a: ViewerAction) => controller.dispatch(a);
-  const matrixRenderer = new MatrixCanvasRenderer();
+  const canvasOptions = chooseCanvasContextOptions();
+  const context2d = (canvas: HTMLCanvasElement) => canvas.getContext("2d", canvasOptions);
+  const matrixRenderer = new MatrixCanvasRenderer(new MonochromeGlyphAtlas(undefined, canvasOptions), canvasOptions?.willReadFrequently === true);
   const overlayRenderer = new OverlayCanvasRenderer();
   const tracksRenderer = new TracksCanvasRenderer();
-  const minimapRenderer = new MinimapCanvasRenderer();
+  const minimapRenderer = new MinimapCanvasRenderer(canvasOptions);
 
   const styleEl = el("style", "", VIEWER_STYLES);
   const root = el("div", "sl-root");
@@ -403,17 +437,77 @@ export function createViewer(
 
   if (features.export) {
     const expSec = el("section", "sl-col sl-card sl-export");
-    expSec.append(el("h3", "", isZh ? "导出图像 (300 DPI)" : "Export (300 DPI)"));
+    expSec.append(el("h3", "", isZh ? "导出图像" : "Export figure"));
+    const dpiSelect = el("select");
+    dpiSelect.setAttribute("aria-label", "PNG DPI");
+    fillSelect(dpiSelect, [["300", "300 DPI"], ["600", "600 DPI"], ["1200", "1200 DPI"]]);
+    const figureTheme = el("select");
+    figureTheme.setAttribute("aria-label", isZh ? "图像背景" : "Figure background");
+    fillSelect(figureTheme, [["publication-light", isZh ? "白色" : "White"], ["transparent", isZh ? "透明" : "Transparent"], ["dark", isZh ? "深色" : "Dark"]]);
+    const widthInput = el("input");
+    widthInput.type = "text"; widthInput.inputMode = "decimal"; widthInput.placeholder = "85";
+    widthInput.setAttribute("aria-label", isZh ? "图像宽度 (mm)" : "Figure width (mm)");
+    const rowsInput = el("input");
+    rowsInput.type = "text"; rowsInput.placeholder = "r0,r1";
+    rowsInput.setAttribute("aria-label", isZh ? "导出行 ID" : "Export row IDs");
+    const columnsInput = el("input");
+    columnsInput.type = "text"; columnsInput.placeholder = "1-20,35-40";
+    columnsInput.setAttribute("aria-label", isZh ? "导出匹配列" : "Export match columns");
+    const selectionInput = el("input");
+    selectionInput.type = "checkbox";
+    const selectionLabel = el("label", "sl-row sl-check");
+    selectionLabel.append(el("span", "", isZh ? "导出当前选择" : "Export current selection"), selectionInput);
+    const figureOptions = (): Partial<FigureSpec> => {
+      let options: Partial<FigureSpec> = { theme: figureTheme.value as FigureSpec["theme"] };
+      const width = widthInput.value.trim();
+      if (width) {
+        const widthMm = Number(width);
+        if (!Number.isFinite(widthMm) || widthMm <= 0) throw new SeqLoomError("INVALID_ARGUMENT", "Figure width must be a positive number");
+        options = { ...options, layout: { widthMm } };
+      }
+      const rows = rowsInput.value.trim();
+      if (selectionInput.checked && (rows || columnsInput.value.trim())) throw new SeqLoomError("INVALID_ARGUMENT", "Clear explicit row and column fields when exporting the selection");
+      if (selectionInput.checked) options = { ...options, ...controller.selectionFigureOptions() };
+      if (rows) options = { ...options, rows: { mode: "ids", ids: rows.split(/[\s,]+/).filter(Boolean) } };
+      const columns = columnsInput.value.trim();
+      if (columns) {
+        const ranges: [number, number][] = columns.split(",").map((part) => {
+          const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(part.trim());
+          if (!match) throw new SeqLoomError("INVALID_ARGUMENT", "Columns must be ranges such as 1-20,35-40");
+          return [Number(match[1]), Number(match[2] ?? match[1])];
+        });
+        options = { ...options, columns: { mode: "ranges", ranges } };
+      }
+      return options;
+    };
+    const showExportError = (err: unknown): void => {
+      errorBanner.textContent = err instanceof Error ? err.message : String(err);
+      errorBanner.hidden = false;
+    };
     const expRow = el("div", "sl-grid2");
     expRow.append(
       mkBtn("sl-btn", I_DL, dict.exportSvg, dict.exportSvg, () => {
-        if (controller.model) triggerDownload(new Blob([controller.exportSvg().svg], { type: "image/svg+xml" }), "seqloom-figure.svg");
+        if (!controller.model) return;
+        try {
+          triggerDownload(new Blob([controller.exportSvg(figureOptions()).svg], { type: "image/svg+xml" }), "seqloom-figure.svg");
+          errorBanner.hidden = true;
+        } catch (err) { showExportError(err); }
       }),
-      mkBtn("sl-btn", I_DL, dict.exportPng, `${dict.exportPng} (300 DPI)`, async () => {
-        if (controller.model) triggerDownload(await exportPngBlob(300), "seqloom-figure-300dpi.png");
+      mkBtn("sl-btn", I_DL, dict.exportPng, dict.exportPng, async () => {
+        if (!controller.model) return;
+        try {
+          const dpi = Number(dpiSelect.value) as 300 | 600 | 1200;
+          triggerDownload(await exportPngBlob(dpi, figureOptions()), `seqloom-figure-${dpi}dpi.png`);
+          errorBanner.hidden = true;
+        } catch (err) { showExportError(err); }
       }),
     );
-    expSec.append(expRow);
+    expSec.append(
+      mkField("PNG DPI", dpiSelect), mkField(isZh ? "背景" : "Background", figureTheme),
+      mkField(isZh ? "宽度 (mm，可选)" : "Width (mm, optional)", widthInput),
+      mkField(isZh ? "行 ID（可选）" : "Row IDs (optional)", rowsInput),
+      mkField(isZh ? "匹配列（可选）" : "Match columns (optional)", columnsInput), selectionLabel, expRow,
+    );
     sidebar.append(expSec);
   }
 
@@ -584,8 +678,10 @@ export function createViewer(
     if (!minimapBar.hidden) {
       const mmRect = minimapCanvas.getBoundingClientRect();
       if (mmRect.width > 0 && mmRect.height > 0) {
-        minimapCanvas.width = Math.max(1, Math.floor(mmRect.width));
-        minimapCanvas.height = Math.max(1, Math.floor(mmRect.height));
+        const mmWidth = Math.max(1, Math.floor(mmRect.width));
+        const mmHeight = Math.max(1, Math.floor(mmRect.height));
+        if (minimapCanvas.width !== mmWidth) minimapCanvas.width = mmWidth;
+        if (minimapCanvas.height !== mmHeight) minimapCanvas.height = mmHeight;
       }
     }
   }
@@ -632,7 +728,7 @@ export function createViewer(
     const hovCol = controller.hoveredCell !== null ? (proj.visibleCols[controller.hoveredCell.visibleCol] ?? -1) : -1;
     const range = vp.getVisibleRange();
 
-    const nctx = seqNamesCanvas.getContext("2d");
+    const nctx = context2d(seqNamesCanvas);
     if (nctx) {
       nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       nctx.clearRect(0, 0, GUTTER_W, vp.viewportHeight);
@@ -671,7 +767,7 @@ export function createViewer(
       }
     }
 
-    const rctx = rulerCanvas.getContext("2d");
+    const rctx = context2d(rulerCanvas);
     if (rctx) {
       rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       rctx.clearRect(0, 0, vp.viewportWidth, RULER_H);
@@ -895,7 +991,7 @@ export function createViewer(
 
     const needChrome = dirtyMatrix || dirtyOverlay;
     if (dirtyMatrix) {
-      const mctx = matrixCanvas.getContext("2d");
+      const mctx = context2d(matrixCanvas);
       if (mctx) {
         matrixRenderer.render(mctx, {
           model,
@@ -911,7 +1007,7 @@ export function createViewer(
 
       const bands = getActiveTrackBands();
       if (bands.length > 0) {
-        const tctx = tracksCanvas.getContext("2d");
+        const tctx = context2d(tracksCanvas);
         if (tctx) {
           tracksRenderer.render(tctx, {
             model,
@@ -930,14 +1026,14 @@ export function createViewer(
       }
 
       if (!minimapBar.hidden && controller.minimap) {
-        const mmCtx = minimapCanvas.getContext("2d");
+        const mmCtx = context2d(minimapCanvas);
         if (mmCtx) minimapRenderer.render(mmCtx, controller.minimap, vp, minimapCanvas.width, minimapCanvas.height, c[6]);
       }
       dirtyMatrix = false;
     }
 
     if (dirtyOverlay) {
-      const octx = overlayCanvas.getContext("2d");
+      const octx = context2d(overlayCanvas);
       if (octx) {
         overlayRenderer.render(
           octx,
@@ -1036,18 +1132,22 @@ export function createViewer(
     draggingMinimap = true;
     navMinimap(e);
   });
-  window.addEventListener("mousemove", (e) => {
+  const onWindowMove = (e: MouseEvent) => {
     if (draggingMinimap) navMinimap(e);
-  });
-  window.addEventListener("mouseup", () => {
+  };
+  const onWindowUp = () => {
     draggingMinimap = false;
-  });
+  };
+  window.addEventListener("mousemove", onWindowMove);
+  window.addEventListener("mouseup", onWindowUp);
 
   const unsub = controller.subscribe((ev) => {
     if (ev.type === "error") {
       errorBanner.textContent = `[${ev.code}] ${ev.message}`;
       errorBanner.hidden = false;
     } else if (ev.type === "model.ready") {
+      // Drop any old model retained by logo statistics even when tracks are hidden.
+      tracksRenderer.dispose();
       errorBanner.hidden = true;
       statsBadge.textContent = `${ev.format.toUpperCase()} (${ev.rowCount} × ${ev.width})`;
       const compact = ev.width <= 48 && ev.rowCount <= 32;
@@ -1067,6 +1167,14 @@ export function createViewer(
       scheduleRender(true, true, true);
     } else if (ev.type === "selection.changed") {
       scheduleRender(false, true, true);
+    } else if (ev.type === "view.changed" && (ev.reason === "scroll" || ev.reason === "focus")) {
+      // Scrolling and keyboard focus do not change layout, track bands or theme.
+      // Reflowing and resizing every canvas here made continuous API scrolling
+      // substantially more expensive and discarded its rendered bitmap.
+      scheduleRender(true, true, false);
+    } else if (ev.type === "view.changed" && (ev.reason === "selection" || ev.reason === "selection.clear")) {
+      // A focused programmatic selection can scroll the viewport as well.
+      scheduleRender(true, true, true);
     } else if (ev.type === "view.changed" || ev.type === "tracks.changed") {
       paletteSelect.value = controller.palette;
       syncChrome();
@@ -1079,11 +1187,16 @@ export function createViewer(
     resizeObserver.observe(root);
   }
 
-  async function exportPngBlob(dpi: 300 | 600 = 300, overrides?: Partial<FigureSpec>): Promise<Blob> {
+  async function exportPngBlob(dpi: 300 | 600 | 1200 = 300, overrides?: Partial<FigureSpec>): Promise<Blob> {
+    if (dpi !== 300 && dpi !== 600 && dpi !== 1200) throw new SeqLoomError("INVALID_ARGUMENT", "PNG DPI must be 300, 600, or 1200");
     const svgRes = controller.exportSvg(overrides);
-    const scale = dpi / 96;
-    const outW = Math.min(16_384, Math.max(1, Math.round(svgRes.widthPx * scale)));
-    const outH = Math.min(16_384, Math.max(1, Math.round(svgRes.heightPx * scale)));
+    const outW = svgRes.widthMm !== undefined
+      ? Math.max(1, Math.round(svgRes.widthMm * dpi / 25.4))
+      : Math.max(1, Math.round(svgRes.widthPx * dpi / 96));
+    const outH = Math.max(1, Math.round(svgRes.heightPx / svgRes.widthPx * outW));
+    if (outW > DEFAULT_EXPORT_LIMITS.maxPngSide || outH > DEFAULT_EXPORT_LIMITS.maxPngSide || outW * outH > DEFAULT_EXPORT_LIMITS.maxPngPixels) {
+      throw new SeqLoomError("LIMIT_EXCEEDED", `PNG dimensions ${outW}×${outH} exceed export limits`);
+    }
     const url = URL.createObjectURL(new Blob([svgRes.svg], { type: "image/svg+xml" }));
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -1095,7 +1208,9 @@ export function createViewer(
       const c = el("canvas");
       c.width = outW;
       c.height = outH;
-      c.getContext("2d")!.drawImage(img, 0, 0, outW, outH);
+      const pngContext = c.getContext("2d", { willReadFrequently: true });
+      if (!pngContext) throw new Error("PNG canvas context unavailable");
+      pngContext.drawImage(img, 0, 0, outW, outH);
       const rawBlob = await new Promise<Blob>((resolve, reject) => {
         c.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob failed"))), "image/png");
       });
@@ -1110,8 +1225,8 @@ export function createViewer(
   if (options.source !== undefined) {
     void controller
       .load(options.source, { format: options.format ?? "auto" })
-      .then(() => {
-        if (options.tracks) {
+      .then((loadedModel) => {
+        if (options.tracks && controller.model === loadedModel && !controller.isLoading) {
           for (const t of options.tracks) disp({ type: "track.add", track: t });
         }
       })
@@ -1134,9 +1249,12 @@ export function createViewer(
       if (rafId !== 0) cancelAnimationFrame(rafId);
       rafId = 0;
       resizeObserver?.disconnect();
+      window.removeEventListener("mousemove", onWindowMove);
+      window.removeEventListener("mouseup", onWindowUp);
       unsub();
       matrixRenderer.dispose();
       minimapRenderer.dispose();
+      tracksRenderer.dispose();
       controller.dispose();
       if (workerBlobUrl) {
         URL.revokeObjectURL(workerBlobUrl);

@@ -104,6 +104,20 @@ export interface ProjectedScalarMatchPoint {
   readonly value: number;
 }
 
+/** Keep sparse or non-contiguous match columns in separate line segments. */
+export function contiguousScalarRuns(points: readonly ProjectedScalarMatchPoint[]): ProjectedScalarMatchPoint[][] {
+  const runs: ProjectedScalarMatchPoint[][] = [];
+  for (const point of [...points].sort((a, b) => a.visibleCol - b.visibleCol)) {
+    let run = runs[runs.length - 1];
+    const previous = run?.[run.length - 1];
+    if (!previous || point.visibleCol !== previous.visibleCol + 1 || point.origCol !== previous.origCol + 1) {
+      runs.push((run = []));
+    }
+    run.push(point);
+  }
+  return runs;
+}
+
 export interface ProjectedScalarBoundaryPoint {
   /** Insertion boundary in 0..width. */
   readonly boundary: number;

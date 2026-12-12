@@ -10,6 +10,7 @@ import {
   MatrixCanvasRenderer,
   MonochromeGlyphAtlas,
   OverlayCanvasRenderer,
+  TracksCanvasRenderer,
   ViewportGeometry,
   computeMinimapViewportRect,
   minimapPointToScroll,
@@ -173,6 +174,91 @@ test("SL-AC07 / SL-AC08: MonochromeGlyphAtlas builds once across palette switche
   assert.equal(pixelOps.lastImageData.data[2], 0xf0);
   assert.equal(pixelOps.lastImageData.data[3], 255);
 
+  renderer.dispose();
+});
+
+test("Software text batches preserve gaps, row boundaries and non-contiguous columns", () => {
+  const model = parseAlignment(">first\nAC-DEFGHI\n>second\nAC-DEFGHI", { format: "fasta" });
+  const projection = buildProjection(model, { columnRanges: [[1, 4], [7, 9]] });
+  const viewport = new ViewportGeometry({ viewportWidth: 180, viewportHeight: 40, cellWidth: 14, cellHeight: 18, dpr: 1 });
+  viewport.syncProjection(projection);
+  const atlas = new MonochromeGlyphAtlas(createMockCanvasFactory());
+  const renderer = new MatrixCanvasRenderer(atlas, true);
+  const { ctx, ops } = createMockCtx();
+  const runs = [];
+  ctx.letterSpacing = "0px";
+  ctx.globalAlpha = 1;
+  ctx.measureText = (value) => ({
+    width: value.length * (6 + parseFloat(ctx.letterSpacing)),
+    actualBoundingBoxLeft: 0, actualBoundingBoxRight: 6,
+  });
+  ctx.fillText = (value, x, y) => runs.push({value, x, y, alpha:ctx.globalAlpha});
+  renderer.render(ctx, { model, projection, viewport, palette:"clustal", referenceRow:0 });
+  assert.equal(ops.drawImages, 0, "eligible software rendering should batch glyphs");
+  assert.deepEqual(runs.map((run) => run.value), ["AC", "-", "D", "GHI", "AC", "-", "D", "GHI"]);
+  assert.deepEqual(runs.map((run) => run.alpha), [1, 0.32, 1, 1, 1, 0.32, 1, 1]);
+  for (const [i, visibleCol] of [0, 2, 3, 4].entries()) {
+    assert.equal(runs[i].x, viewport.colToViewportX(visibleCol) + 4);
+  }
+  const fallback = createMockCtx();
+  renderer.render(fallback.ctx, { model, projection, viewport, palette:"clustal", referenceRow:0 });
+  assert.equal(fallback.ops.drawImages, 14, "unsupported text spacing must use the glyph atlas");
+  renderer.dispose();
+});
+
+test("Logo statistics cache preserves output, invalidates on model or mode and stays bounded", () => {
+  const model = parseAlignment(">a\nACDE\n>b\nA-DE\n>c\nA-EE", {format:"fasta"});
+  const projection = createIdentityProjection(model);
+  const viewport = new ViewportGeometry({viewportWidth:60,viewportHeight:60,cellWidth:14,cellHeight:18,dpr:1});
+  viewport.syncProjection(projection);
+  let reads = 0;
+  const wrapped = {width:model.width, rowCount:model.rowCount, codeAtUnchecked:(r,c) => {reads++; return model.codeAtUnchecked(r,c);}};
+  const renderer = new TracksCanvasRenderer();
+  const {ctx} = createMockCtx();
+  const rectangles = [];
+  ctx.fillRect = (x,y,w,h) => rectangles.push([x,y,w,h,ctx.fillStyle]);
+  const options = {model:wrapped, projection, viewport, bands:[{id:"logo",kind:"logo",height:56}]};
+  renderer.render(ctx, options);
+  const firstReads = reads;
+  const firstPaint = rectangles.splice(0);
+  assert.ok(firstReads > 0);
+  renderer.render(ctx, options);
+  assert.equal(reads, firstReads, "repainting a column should reuse its statistics");
+  assert.deepEqual(rectangles.splice(0), firstPaint);
+  renderer.render(ctx, {...options, logoMode:"information-only"});
+  assert.ok(reads > firstReads, "changing logo mode must invalidate statistics");
+  assert.notDeepEqual(rectangles.splice(0), firstPaint, "gap occupancy must change logo heights");
+
+  const wide = parseAlignment(">a\n" + "A".repeat(300), {format:"fasta"});
+  const wideProjection = createIdentityProjection(wide);
+  const wideViewport = new ViewportGeometry({viewportWidth:300,viewportHeight:10,cellWidth:1,cellHeight:10,dpr:1});
+  wideViewport.syncProjection(wideProjection);
+  let wideReads = 0;
+  const wrappedWide = {width:wide.width, rowCount:wide.rowCount, codeAtUnchecked:(r,c) => {wideReads++; return wide.codeAtUnchecked(r,c);}};
+  const wideOptions = {model:wrappedWide, projection:wideProjection, viewport:wideViewport, bands:[{id:"logo",kind:"logo",height:56}]};
+  renderer.render(ctx, wideOptions);
+  assert.equal(wideReads, 300, "changing model must not reuse old columns");
+  wideViewport.resize(1, 10, 1);
+  renderer.render(ctx, wideOptions);
+  assert.equal(wideReads, 301, "oldest columns must be evicted when the cache reaches its bound");
+  renderer.dispose();
+});
+
+test("ClustalX column statistics cache evicts old columns", () => {
+  const model = parseAlignment(">a\n" + "A".repeat(300), {format:"fasta"});
+  const projection = createIdentityProjection(model);
+  const viewport = new ViewportGeometry({viewportWidth:1200,viewportHeight:10,cellWidth:4,cellHeight:10,dpr:1});
+  viewport.syncProjection(projection);
+  let reads = 0;
+  const wrapped = {width:model.width, rowCount:model.rowCount, codeAtUnchecked:(r,c) => {reads++; return model.codeAtUnchecked(r,c);}};
+  const renderer = new MatrixCanvasRenderer();
+  const {ctx} = createMockCtx();
+  const options = {model:wrapped, projection, viewport, palette:"clustalx", referenceRow:0};
+  renderer.render(ctx, options);
+  assert.equal(reads, 600, "each cell and each column statistic should read the model");
+  viewport.resize(4, 10, 1);
+  renderer.render(ctx, options);
+  assert.equal(reads, 602, "revisiting an evicted column must recalculate its statistics");
   renderer.dispose();
 });
 

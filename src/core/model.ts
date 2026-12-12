@@ -27,6 +27,7 @@ export function chooseSlabShift(width: number): number {
 }
 
 export type Format = "a3m" | "fasta" | "clustal" | "stockholm";
+export type ChainMetadataStatus = "absent" | "unverified" | "valid" | "invalid";
 
 /**
  * Canonical biological sequence identity (v0.3 P0 #2):
@@ -59,6 +60,8 @@ export interface SourceMeta {
   readonly byteLength: number;
   readonly chainLengths?: readonly number[];
   readonly chainCardinality?: readonly number[];
+  /** Only `valid` metadata may be used as a chain-level mapping; validity is structural, not biological. */
+  readonly chainMetadataStatus: ChainMetadataStatus;
   readonly blockCount?: number;
 }
 
@@ -131,6 +134,43 @@ interface CachedRowIndex {
 }
 
 const DEFAULT_COORD_LRU_CAPACITY = 64;
+export const MAX_COORD_CACHE_BYTES = 8 * 1024 * 1024;
+const MAX_SEQUENCE_IDENTITY_CACHE_ENTRIES = 1024;
+
+/** Typed-array metadata is copied to frozen number arrays (the canonical JSON representation). */
+function freezeMetadata<T>(value: T, seen = new WeakSet<object>()): T {
+  if (!value || typeof value !== "object") return value;
+  if (ArrayBuffer.isView(value)) {
+    if (value instanceof DataView || typeof (value as unknown as { length?: unknown }).length !== "number") {
+      throw new SeqLoomError("INVALID_ARGUMENT", "Metadata requires JSON-compatible arrays");
+    }
+    return Object.freeze(Array.from(value as unknown as ArrayLike<number>)) as unknown as T;
+  }
+  if (value instanceof ArrayBuffer || (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype)) {
+    throw new SeqLoomError("INVALID_ARGUMENT", "Metadata requires JSON-compatible objects");
+  }
+  if (seen.has(value)) return value;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) if (i in value) value[i] = freezeMetadata(value[i], seen);
+  } else {
+    const record = value as Record<string, unknown>;
+    for (const key of Object.keys(record)) record[key] = freezeMetadata(record[key], seen);
+  }
+  return Object.freeze(value);
+}
+
+// Take ownership by moving the backing buffers, not by copying a large matrix.
+function takeAlignmentOwnership(data: TransferableAlignmentData): TransferableAlignmentData {
+  const buffers = new Set<ArrayBuffer>();
+  for (const view of [...data.slabs, data.insertions.rowPtr, data.insertions.afterCol, data.insertions.strOffset, data.insertions.seqBytes]) {
+    if (!(view.buffer instanceof ArrayBuffer)) {
+      throw new SeqLoomError("INVALID_ARGUMENT", "Alignment buffers must be transferable ArrayBuffers");
+    }
+    buffers.add(view.buffer);
+  }
+  return structuredClone(data, { transfer: [...buffers] });
+}
 
 export function createEmptyInsertionStore(rowCount: number): InsertionStore {
   return {
@@ -160,11 +200,16 @@ export class AlignmentModel {
   readonly #coordCache: Map<number, CachedRowIndex>;
   readonly #coordCacheCapacity: number;
   readonly #seqIdentityCache = new Map<number, SequenceIdentity>();
+  #coordCacheBytes = 0;
+  #moved = false;
 
+  /** Takes ownership of data's ArrayBuffers, detaching the caller's views without copying the matrix. */
   constructor(data: TransferableAlignmentData, coordCacheCapacity = DEFAULT_COORD_LRU_CAPACITY) {
     if (data.rowCount <= 0 || data.width <= 0) throw new SeqLoomError("PARSE_ERROR", "Empty alignment");
     if (data.rows.length !== data.rowCount) throw new SeqLoomError("INVALID_ARGUMENT", "Row metadata length mismatch");
     if (data.insertions.rowPtr.length !== data.rowCount + 1) throw new SeqLoomError("INVALID_ARGUMENT", "rowPtr length mismatch");
+
+    data = takeAlignmentOwnership(data);
 
     this.slabShift = data.slabShift ?? SLAB_SHIFT;
     this.slabRows = 1 << this.slabShift;
@@ -172,6 +217,8 @@ export class AlignmentModel {
 
     this.source = Object.freeze({
       ...data.source,
+      chainMetadataStatus: data.source.chainMetadataStatus ??
+        (data.source.chainLengths || data.source.chainCardinality ? "unverified" : "absent"),
       chainLengths: data.source.chainLengths ? Object.freeze([...data.source.chainLengths]) : undefined,
       chainCardinality: data.source.chainCardinality
         ? Object.freeze([...data.source.chainCardinality])
@@ -180,8 +227,8 @@ export class AlignmentModel {
     this.rowCount = data.rowCount;
     this.width = data.width;
     this.rows = Object.freeze(data.rows.map((r) => Object.freeze({ ...r })));
-    this.embeddedTracks = Object.freeze([...data.embeddedTracks]);
-    this.diagnostics = Object.freeze(data.diagnostics.map((d) => Object.freeze({ ...d })));
+    this.embeddedTracks = freezeMetadata(data.embeddedTracks);
+    this.diagnostics = freezeMetadata(data.diagnostics);
     this.#slabs = data.slabs;
     this.#insertions = data.insertions;
     this.#coordCache = new Map();
@@ -202,11 +249,13 @@ export class AlignmentModel {
   }
 
   get slabCount(): number {
+    this.#assertLive();
     return this.#slabs.length;
   }
 
   /** Actual allocated bytes across slabs + CSR arrays (for accurate memory budgeting/caching). */
   get allocatedBytes(): number {
+    this.#assertLive();
     let bytes = 0;
     for (const s of this.#slabs) bytes += s.byteLength;
     bytes +=
@@ -218,18 +267,40 @@ export class AlignmentModel {
   }
 
   get totalInsertions(): number {
+    this.#assertLive();
     return this.#insertions.totalInsertions;
   }
 
+  /** A snapshot. Mutating or transferring its arrays never modifies this model. */
   get insertionStore(): InsertionStore {
+    this.#assertLive();
+    const s = this.#insertions;
+    return { rowPtr: s.rowPtr.slice(), afterCol: s.afterCol.slice(), strOffset: s.strOffset.slice(), seqBytes: s.seqBytes.slice(), totalInsertions: s.totalInsertions };
+  }
+
+  /**
+   * Advanced zero-copy borrowed view, for trusted internal algorithms only.
+   * Never mutate or transfer these buffers and never retain them beyond this model's lifetime.
+   * Violating this contract invalidates scientific results and caches.
+   */
+  borrowInsertionStoreUnsafe(): InsertionStore {
+    this.#assertLive();
     return this.#insertions;
   }
 
   get coordCacheSize(): number {
+    this.#assertLive();
     return this.#coordCache.size;
   }
 
+  get coordCacheBytes(): number { this.#assertLive(); return this.#coordCacheBytes; }
+
+  #assertLive(): void {
+    if (this.#moved) throw new SeqLoomError("INVALID_ARGUMENT", "AlignmentModel buffers have been transferred; this model is no longer usable");
+  }
+
   #assertRow(row: number): void {
+    this.#assertLive();
     if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
       throw new RangeError(`Invalid row index: ${row}`);
     }
@@ -248,6 +319,7 @@ export class AlignmentModel {
   }
 
   codeAtUnchecked(row: number, colZeroBased: number): number {
+    this.#assertLive();
     return this.#slabs[row >> this.slabShift][(row & this.#slabMask) * this.width + colZeroBased];
   }
 
@@ -263,14 +335,17 @@ export class AlignmentModel {
   }
 
   findRowById(id: string): number | null {
+    this.#assertLive();
     return this.#idToIndex.get(id) ?? null;
   }
 
   findRowsByName(name: string): readonly number[] {
-    return this.#nameToIndices.get(name) ?? [];
+    this.#assertLive();
+    return [...(this.#nameToIndices.get(name) ?? [])];
   }
 
   resolveRow(ref: string | number): CoordinateResult<number> {
+    this.#assertLive();
     if (typeof ref === "number") {
       if (Number.isInteger(ref) && ref >= 0 && ref < this.rowCount) {
         return { status: "mapped", value: ref };
@@ -359,7 +434,11 @@ export class AlignmentModel {
   getRowSequenceIdentity(row: number): SequenceIdentity {
     this.#assertRow(row);
     const cached = this.#seqIdentityCache.get(row);
-    if (cached) return cached;
+    if (cached) {
+      this.#seqIdentityCache.delete(row);
+      this.#seqIdentityCache.set(row, cached);
+      return cached;
+    }
     const normalized = this.getRowSequence(row).toUpperCase();
     const id: SequenceIdentity = Object.freeze({
       algorithm: "sha256",
@@ -367,6 +446,10 @@ export class AlignmentModel {
       sha256: sha256String(normalized),
       length: normalized.length,
     });
+    if (this.#seqIdentityCache.size >= MAX_SEQUENCE_IDENTITY_CACHE_ENTRIES) {
+      const oldest = this.#seqIdentityCache.keys().next().value;
+      if (oldest !== undefined) this.#seqIdentityCache.delete(oldest);
+    }
     this.#seqIdentityCache.set(row, id);
     return id;
   }
@@ -429,15 +512,23 @@ export class AlignmentModel {
     }
 
     const index: CachedRowIndex = { colToRes, resToTarget, insStartRes };
-    if (this.#coordCache.size >= this.#coordCacheCapacity) {
+    const bytes = colToRes.byteLength + resToTarget.byteLength + insStartRes.byteLength;
+    while (this.#coordCache.size > 0 && (this.#coordCache.size >= this.#coordCacheCapacity || this.#coordCacheBytes + bytes > MAX_COORD_CACHE_BYTES)) {
       const oldestKey = this.#coordCache.keys().next().value;
-      if (oldestKey !== undefined) this.#coordCache.delete(oldestKey);
+      if (oldestKey === undefined) break;
+      const old = this.#coordCache.get(oldestKey)!;
+      this.#coordCacheBytes -= old.colToRes.byteLength + old.resToTarget.byteLength + old.insStartRes.byteLength;
+      this.#coordCache.delete(oldestKey);
     }
-    this.#coordCache.set(row, index);
+    if (bytes <= MAX_COORD_CACHE_BYTES) {
+      this.#coordCache.set(row, index);
+      this.#coordCacheBytes += bytes;
+    }
     return index;
   }
 
   resolveColumnToResidue(row: number, column: number): CoordinateResult<number> {
+    this.#assertLive();
     if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
       return { status: "unmapped", reason: "row-not-found" };
     }
@@ -459,6 +550,7 @@ export class AlignmentModel {
   }
 
   resolveResidueToLocal(row: number, position: number): CoordinateResult<LocalPosition> {
+    this.#assertLive();
     if (!Number.isInteger(row) || row < 0 || row >= this.rowCount) {
       return { status: "unmapped", reason: "row-not-found" };
     }
@@ -491,7 +583,9 @@ export class AlignmentModel {
     return res.status === "mapped" ? res.value : null;
   }
 
+  /** Moves ownership out of this model; scientific queries fail from this point onward. */
   toTransferable(): { data: TransferableAlignmentData; transferables: ArrayBuffer[] } {
+    this.#assertLive();
     const seen = new Set<ArrayBuffer>();
     const transferables: ArrayBuffer[] = [];
     const add = (buf: ArrayBufferLike): void => {
@@ -505,6 +599,11 @@ export class AlignmentModel {
     add(this.#insertions.afterCol.buffer);
     add(this.#insertions.strOffset.buffer);
     add(this.#insertions.seqBytes.buffer);
+
+    this.#moved = true;
+    this.#coordCache.clear();
+    this.#coordCacheBytes = 0;
+    this.#seqIdentityCache.clear();
 
     return {
       data: {

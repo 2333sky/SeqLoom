@@ -19,4 +19,50 @@ jobs:
       - run: npm run build
       - run: npm run build:studio
       - run: npm test
+      - run: npm run test:package
       - run: npm run bench:bundle
+
+  chromium-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: mkdir -p benchmark-results
+      - run: npm run bench:browser
+        env:
+          SEQLOOM_BENCH_DURATION_MS: "10000"
+          SEQLOOM_BENCH_OUTPUT: benchmark-results/chromium.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chromium-benchmark
+          path: benchmark-results/chromium.json
+          if-no-files-found: warn
+
+  safari-benchmark:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - run: npm ci
+      - run: sudo safaridriver --enable
+      - run: mkdir -p benchmark-results
+      - run: npm run bench:safari
+        env:
+          SEQLOOM_BENCH_DURATION_MS: "10000"
+          SEQLOOM_BENCH_OUTPUT: benchmark-results/safari.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: safari-benchmark
+          path: benchmark-results/safari.json
+          if-no-files-found: warn
