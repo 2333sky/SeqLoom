@@ -150,22 +150,41 @@ function toAsyncIterable(
 ): AsyncIterable<Uint8Array> {
   if (Symbol.asyncIterator in stream) return stream;
   const reader = (stream as ReadableStream<Uint8Array>).getReader();
+  // abortableInput closes its iterator even after next() reaches EOF.
+  // Claim cleanup before awaiting cancellation so a pending read cannot
+  // release the lock while return() is still cleaning up.
+  let closed = false;
+  function finishRead(): void {
+    if (closed) return;
+    closed = true;
+    reader.releaseLock();
+  }
+
   return {
     [Symbol.asyncIterator]() {
       return {
         async next() {
-          const { done, value } = await reader.read();
-          if (done) {
-            reader.releaseLock();
-            return { done: true, value: undefined };
+          if (closed) return { done: true, value: undefined };
+          try {
+            const { done, value } = await reader.read();
+            if (done) {
+              finishRead();
+              return { done: true, value: undefined };
+            }
+            return { done: false, value };
+          } catch (error) {
+            finishRead();
+            throw error;
           }
-          return { done: false, value };
         },
         async return() {
-          try {
-            await reader.cancel();
-          } finally {
-            reader.releaseLock();
+          if (!closed) {
+            closed = true;
+            try {
+              await reader.cancel();
+            } finally {
+              reader.releaseLock();
+            }
           }
           return { done: true, value: undefined };
         },
