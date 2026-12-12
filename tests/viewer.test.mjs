@@ -437,8 +437,29 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
       } catch { /* navigation may temporarily replace the execution context */ }
       if (!offlineResult) await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    ws.close();
     assert.deepEqual(offlineResult, { rows: 8, worker: true, svg: true }, "offline file:// Studio must load, use its Worker and export");
+
+    const example = pathToFileURL(resolve(ROOT, "dist/studio/shared-views.html")).href;
+    await send("Page.navigate", { url: example });
+    let counts;
+    for (let i = 0; i < 50 && !counts; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const check = await send("Runtime.evaluate", {
+        expression: `(() => {
+          const panels = [...document.querySelectorAll("section:has(.matrix canvas)")];
+          if (panels.length !== 2) return null;
+          const read = () => panels.map(panel => panel.querySelector("output").textContent);
+          const before = read();
+          panels[0].querySelector("input").value = "2,4,7";
+          panels[0].querySelector("button").click();
+          return [before, read()];
+        })()`,
+        returnByValue: true,
+      });
+      counts = check.result?.value;
+    }
+    ws.close();
+    assert.deepEqual(counts, [["36/36", "19/36"], ["3/36", "19/36"]]);
   } finally {
     const exited = new Promise((r) => chrome.once("exit", r));
     chrome.kill("SIGKILL");

@@ -72,6 +72,9 @@ export interface ControllerOptions {
 
 type BuiltInTrackId = "logo" | "conservation" | "coverage" | "insertion";
 
+// Keep the canonical arrays private. Each view receives its own transferable snapshot.
+const summaries = new WeakMap<AlignmentModel, CompactColumnSummary>();
+
 /**
  * Pure, DOM-free ViewerController owning reactive ViewState, ViewportGeometry,
  * Projection, Tracks, Selection, Keyboard Navigation, and ViewState@1 persistence.
@@ -297,10 +300,13 @@ export class ViewerController {
       let minimap: MinimapBitmap | null;
       let refZeroStats: CompactReferenceStats | null = null;
 
+      const requestedPalette = this.#palette;
       if (source instanceof AlignmentModel) {
         model = source;
         this.#borrowedModel = true;
-        summary = computeCompactColumnSummary(model);
+        const cached = summaries.get(model) ?? computeCompactColumnSummary(model);
+        summaries.set(model, cached);
+        summary = structuredClone(cached);
         minimap = computeMinimapBitmap(model, null, 220, 100, this.#palette);
       } else {
         this.#borrowedModel = false;
@@ -315,13 +321,14 @@ export class ViewerController {
         }
         model = loaded.model;
         summary = loaded.summary;
+        if (summary) summaries.set(model, structuredClone(summary));
         minimap = loaded.minimap;
         refZeroStats = loaded.refZeroStats;
       }
 
       this.#model = model;
       this.#summary = summary;
-      this.#minimap = minimap;
+      this.#minimap = requestedPalette === this.#palette ? minimap : null;
       this.#refStats = refZeroStats;
       this.#referenceRow = 0;
       this.#selection = null;
@@ -331,7 +338,10 @@ export class ViewerController {
       this.#filter = {};
       this.#sort = "original";
 
-      this.#rebuildProjection();
+      // The initial view always uses the original row and column order.
+      this.#projection = createIdentityProjection(model);
+      this.viewport.syncProjection(this.#projection);
+      if (!this.#minimap) this.#refreshMinimap();
       this.viewport.setScroll(0, 0);
       this.#loading = false;
 
@@ -490,6 +500,10 @@ export class ViewerController {
       case "setZoom":
         this.#setZoomValues(action.cellWidth, action.cellHeight);
         this.viewport.clampScroll();
+        return this.#emitView("zoom");
+
+      case "zoomAt":
+        this.viewport.zoomAt(action.factor, action.factor, action.x, action.y);
         return this.#emitView("zoom");
 
       case "setScroll":

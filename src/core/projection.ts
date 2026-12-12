@@ -1,4 +1,3 @@
-import { CODE_GAP } from "./alphabet.ts";
 import { SeqLoomError } from "./errors.ts";
 import { AlignmentModel } from "./model.ts";
 import { rowPairwiseStatistics } from "./statistics.ts";
@@ -172,10 +171,7 @@ export function buildProjection(
     const total = model.rowCount;
     for (let c = 1; c <= model.width; c++) {
       if (!colMask[c]) continue;
-      let gaps = 0;
-      for (let r = 0; r < total; r++) {
-        if (model.codeAtUnchecked(r, c - 1) === CODE_GAP) gaps++;
-      }
+      const gaps = model.gapCount(c);
       if (gaps / total > maxGap) colMask[c] = 0;
     }
   }

@@ -15,10 +15,60 @@ async function checkInstalledBrowser(temp, chromePath) {
     import {createViewer, registerSeqLoomViewer} from '/node_modules/seqloom/dist/viewer/index.js';
     import {parseAlignment, buildProjection} from '/node_modules/seqloom/dist/index.js';
     import {MatrixCanvasRenderer, MonochromeGlyphAtlas, ViewportGeometry} from '/node_modules/seqloom/dist/renderer/index.js';
+    import {ViewerController} from '/node_modules/seqloom/dist/viewer/headless.js';
+    import {mountAlignmentMatrix} from '/node_modules/seqloom/dist/viewer/matrix.js';
+    import {mountColumnFilter} from '/node_modules/seqloom/dist/viewer/components.js';
     import {Component, createRoot, React} from '/react-bundle.js';
     const source = '>a\\nAAAA\\n>b\\nAAAA\\n';
     try {
       const model = parseAlignment('>a\\nAC-DEFGHIKLM\\n>b\\nAV-DEFGHIKLM\\n', {format:'fasta'});
+      {
+        const host = document.createElement('div'), controls = document.createElement('div');
+        host.style.cssText = "width:100px;height:48px";
+        document.body.append(host, controls);
+        const controller = new ViewerController();
+        const matrix = mountAlignmentMatrix(host, {controller});
+        const filter = mountColumnFilter(controls, {controller});
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        await controller.load(model);
+        await frame();
+        const canvas = host.querySelector('canvas');
+        const context = canvas.getContext('2d');
+        const pixels = () => context.getImageData(0,0,canvas.width,canvas.height).data;
+        const before = pixels();
+        if (!before.some(value => value)) throw Error('Standalone matrix is blank');
+        const stage = matrix.element;
+        stage.dispatchEvent(new WheelEvent('wheel', {deltaX:28}));
+        if (controller.viewport.scrollX !== 28) throw Error('Wheel scroll failed');
+        controls.querySelector('input').value = '2,7-8';
+        controls.querySelector('button').click();
+        await frame();
+        const after = pixels();
+        if (!after.some((value,i) => value !== before[i])) throw Error('Matrix did not redraw after filtering');
+        const bounds = stage.getBoundingClientRect();
+        const click = x => stage.dispatchEvent(new MouseEvent('click', {clientX:bounds.left+x,clientY:bounds.top+4}));
+        click(16);
+        if (controller.selection) throw Error('Break hit should be ignored');
+        click(26);
+        if (controller.selection?.column !== 7) throw Error('Matrix lost original match column');
+        stage.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight'}));
+        if (controller.selection?.column !== 8) throw Error('Keyboard navigation lost projection');
+        stage.dispatchEvent(new WheelEvent('wheel', {ctrlKey:true, deltaY:-1, clientX:bounds.left+5,clientY:bounds.top+5}));
+        if (controller.viewport.cellWidth <= 14) throw Error('Matrix zoom failed');
+        host.style.display = 'none';
+        await frame();
+        host.style.width = '150px'; host.style.display = '';
+        await frame(); await frame();
+        if (canvas.width !== Math.round(150*devicePixelRatio)) throw Error('Matrix resize failed');
+        matrix.dispose(); matrix.dispose();
+        if (host.childElementCount || controller.isDisposed) throw Error('Matrix owns more than its own DOM');
+        controls.querySelectorAll('button')[1].click();
+        if (controller.projection.visibleCols.length !== 12) throw Error('Filter stopped responding');
+        mountAlignmentMatrix(host, {controller});
+        controller.dispose();
+        if (host.childElementCount || controls.childElementCount) throw Error('Controller disposal leaked components');
+        filter.dispose(); host.remove(); controls.remove();
+      }
       const projection = buildProjection(model, {columnRanges:[[1,4],[7,12]]});
       const viewport = new ViewportGeometry({viewportWidth:180,viewportHeight:45,cellWidth:14,cellHeight:18,dpr:2});
       viewport.syncProjection(projection); viewport.setScroll(3, 2);
@@ -124,7 +174,7 @@ async function checkInstalledBrowser(temp, chromePath) {
       frame.src = '/csp'; document.body.append(frame);
       const cspResult = await csp; frame.remove();
       a.dispose(); b.dispose(); c.dispose(); element.remove(); URL.revokeObjectURL(blobUrl);
-      window.__packageResult = {softwareTextMatchesAtlas:true, canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
+      window.__packageResult = {standaloneMatrix:true, softwareTextMatchesAtlas:true, canvasReadbackFallback:true, defaultModuleWorker:true, injectedWorker:true, blobWorker:true, webComponent:true, reactBundle:true, cspFallback:cspResult.behavior};
     } catch (e) { window.__packageResult = {error:String(e?.stack || e)}; }
   </script></body></html>`;
   const cspHtml = `<!doctype html><html><body><div id="fallback"></div><div id="auto"></div><script type="module">
@@ -231,8 +281,10 @@ try {
   if (sdk.parsedSha256 !== inspectData.parsedSha256 || sdk.residue.value !== 5) throw new Error('SDK/CLI scientific identity or coordinates disagree');
   writeFileSync(join(temp, 'consumer.ts'), `import { ViewerController } from 'seqloom/headless';
 import { mountColumnFilter } from 'seqloom/components';
+import { mountAlignmentMatrix } from 'seqloom/matrix';
 const controller = new ViewerController();
 mountColumnFilter(document.body, {controller}).dispose();
+mountAlignmentMatrix(document.body, {controller}).dispose();
 import { parseAlignment, type SourceMeta } from 'seqloom';\nconst m = parseAlignment('>a\\nAAAA', {format:'fasta'});\nconst s: SourceMeta = m.source; console.log(s.chainMetadataStatus);\n`);
   run(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--skipLibCheck', join(temp, 'consumer.ts')], temp);
   const workerPath = join(temp, 'node_modules/seqloom/dist/worker/entry.js');
