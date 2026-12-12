@@ -10,6 +10,7 @@ export interface LayoutState {
   schemaVersion: 1;
   viewId: "main";
   widths: [number, number];
+  nameWidth?: number;
   tabs?: { left?: PanelId; right?: PanelId };
   panels: { id: PanelId; side: "left" | "right"; hidden: boolean }[];
 }
@@ -32,11 +33,17 @@ export function readLayout(value: LayoutState): LayoutState {
   )
     throw Error("Invalid LayoutState");
   const layout = defaultLayout();
+  if (value.nameWidth !== undefined) {
+    if (!Number.isInteger(value.nameWidth) || value.nameWidth < 96 || value.nameWidth > 1200)
+      throw Error("Invalid name width");
+    layout.nameWidth = value.nameWidth;
+  }
   const available = new Set(panelIds);
   const panels: LayoutState["panels"] = [];
   for (const panel of value.panels) {
     if (!available.delete(panel?.id)) continue;
-    if (!["left", "right"].includes(panel.side) || typeof panel.hidden !== "boolean") throw Error("Invalid panel");
+    if (!["left", "right"].includes(panel.side) || typeof panel.hidden !== "boolean")
+      throw Error("Invalid panel");
     panels.push({ id: panel.id, side: panel.side, hidden: panel.hidden });
   }
   const result: LayoutState = {
@@ -48,7 +55,8 @@ export function readLayout(value: LayoutState): LayoutState {
     const active = value.tabs?.[side];
     if (!active) continue;
     const eligible = result.panels.filter((p) => p.side === side && !p.hidden);
-    if (eligible.length) (result.tabs ??= {})[side] = eligible.find((p) => p.id === active)?.id ?? eligible[0].id;
+    if (eligible.length)
+      (result.tabs ??= {})[side] = eligible.find((p) => p.id === active)?.id ?? eligible[0].id;
   }
   return result;
 }
@@ -81,7 +89,9 @@ export function restoreSession(c: ViewerController, state: ViewStateV1) {
       "identity-asc",
       "identity-desc",
     ].includes(state.sort) ||
-    ![state.zoom?.cellWidth, state.zoom?.cellHeight, state.scroll?.x, state.scroll?.y].every(Number.isFinite) ||
+    ![state.zoom?.cellWidth, state.zoom?.cellHeight, state.scroll?.x, state.scroll?.y].every(
+      Number.isFinite,
+    ) ||
     !Array.isArray(state.tracks?.external) ||
     !Array.isArray(state.tracks?.builtInVisible) ||
     state.tracks.builtInVisible.some((id) => !["logo", "coverage", "conservation", "insertion"].includes(id))

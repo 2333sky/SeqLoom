@@ -1,0 +1,427 @@
+[
+  {
+    "dataset": "5000x2000",
+    "environment": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "platform": "MacIntel",
+      "hardwareConcurrency": 10,
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "viewport": [
+        1280,
+        657
+      ]
+    },
+    "slabs": 5,
+    "totalInsertions": 1000,
+    "syncParseMs": 271.7,
+    "syncSummaryMs": 40.7,
+    "realViewerWorkerE2E": {
+      "workerActive": true,
+      "hostAdapter": true,
+      "renderedCanvasVerified": true,
+      "canvasReadbackHint": false,
+      "firstPresentedFrameMs": 587.4,
+      "secondLoadMs": 376,
+      "independentModels": true,
+      "durationMs": 10016.3,
+      "frameIntervals": 582,
+      "meanFps": 58.1,
+      "rafIntervalMedianMs": 16.7,
+      "rafIntervalP95Ms": 16.7,
+      "selectionToNextFrameP95Ms": 14,
+      "longTasks": {
+        "count": 0,
+        "maxMs": 0
+      },
+      "peakJsHeapMiB": 42.7,
+      "functionalAcceptance": {
+        "a3mInsertionResidue": 85,
+        "svgRows": 2,
+        "svgColumns": 6,
+        "vectorLogo": true,
+        "png": [
+          {
+            "dpi": 300,
+            "width": 142,
+            "pixelsPerMeter": 11811,
+            "transparent": true
+          },
+          {
+            "dpi": 600,
+            "width": 283,
+            "pixelsPerMeter": 23622,
+            "transparent": true
+          },
+          {
+            "dpi": 1200,
+            "width": 567,
+            "pixelsPerMeter": 47244,
+            "transparent": true
+          }
+        ],
+        "canvasProbes": [
+          {
+            "stage": "before-viewer",
+            "variant": "detached",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": "data:image/png;base64,iV"
+          },
+          {
+            "stage": "before-viewer",
+            "variant": "read-often",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": "data:image/png;base64,iV"
+          },
+          {
+            "stage": "before-viewer",
+            "variant": "attached",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": "data:image/png;base64,iV"
+          },
+          {
+            "stage": "before-viewer",
+            "variant": "offscreen",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": null
+          },
+          {
+            "stage": "before-viewer",
+            "variant": "offscreen-read-often",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": null
+          },
+          {
+            "stage": "first-viewer",
+            "variant": "detached",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": "data:image/png;base64,iV"
+          },
+          {
+            "stage": "two-viewers",
+            "variant": "detached",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": "data:image/png;base64,iV"
+          },
+          {
+            "stage": "after-interaction",
+            "variant": "detached",
+            "context": true,
+            "pixel": [
+              255,
+              0,
+              0,
+              255
+            ],
+            "blob": 531,
+            "dataUrl": "data:image/png;base64,iV"
+          }
+        ]
+      }
+    },
+    "drawMicrobench": {
+      "softwareGlyphValidation": [
+        {
+          "palette": "clustal",
+          "batched": true,
+          "meanDifference": 0.007385416666666667,
+          "changedFraction": 0
+        },
+        {
+          "palette": "identity",
+          "batched": true,
+          "meanDifference": 0.008875,
+          "changedFraction": 0
+        }
+      ],
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 1,
+        "p95DrawMs": 1.6
+      },
+      "canvasLod1HtmlAtlas_14x18_dpr2": {
+        "medianDrawMs": 1,
+        "p95DrawMs": 1.2
+      },
+      "canvasLod1WithoutGlyphs_14x18_dpr2": {
+        "medianDrawMs": 0.3,
+        "p95DrawMs": 0.5
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 1.4,
+        "p95DrawMs": 1.5
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 12.8,
+        "p95DrawMs": 18.9
+      },
+      "drawSpeedupCanvasVsSvg": 12.8
+    },
+    "jsHeapMiB": 24.9,
+    "browserProcessTreeMemory": {
+      "peakSummedRssMiB": 1050.7,
+      "maxProcesses": 12,
+      "samples": 52,
+      "intervalMs": 250
+    },
+    "browserProcessTreeMemoryPhases": {
+      "before-first-viewer": {
+        "peakRssKiB": 791376,
+        "samples": 1,
+        "startRssKiB": 791392,
+        "startPssKiB": null
+      },
+      "loading-first-viewer": {
+        "peakRssKiB": 912272,
+        "samples": 3,
+        "startRssKiB": 790976,
+        "startPssKiB": null
+      },
+      "one-viewer-loaded": {
+        "peakRssKiB": 925552,
+        "samples": 1,
+        "startRssKiB": 920480,
+        "startPssKiB": null
+      },
+      "loading-second-viewer": {
+        "peakRssKiB": 993728,
+        "samples": 3,
+        "startRssKiB": 923920,
+        "startPssKiB": null
+      },
+      "two-viewers-interacting": {
+        "peakRssKiB": 1075936,
+        "samples": 41,
+        "startRssKiB": 996512,
+        "startPssKiB": null
+      },
+      "after-disposal": {
+        "peakRssKiB": 1064176,
+        "samples": 1,
+        "startRssKiB": 1049280,
+        "startPssKiB": null
+      }
+    },
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M4",
+      "logicalCpus": 10,
+      "totalMemoryMiB": 16384,
+      "node": "v26.0.0",
+      "graphicsConfig": "browser default"
+    }
+  },
+  {
+    "dataset": "10000x2000",
+    "environment": {
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+      "platform": "MacIntel",
+      "hardwareConcurrency": 10,
+      "devicePixelRatio": 1,
+      "drawDpr": 2,
+      "viewport": [
+        1280,
+        657
+      ]
+    },
+    "slabs": 10,
+    "totalInsertions": 2000,
+    "syncParseMs": 656.4,
+    "syncSummaryMs": 80.6,
+    "realViewerWorkerE2E": {
+      "workerActive": true,
+      "hostAdapter": true,
+      "renderedCanvasVerified": true,
+      "canvasReadbackHint": false,
+      "firstPresentedFrameMs": 1056.6,
+      "secondLoadMs": 721.2,
+      "independentModels": true,
+      "durationMs": 10016.3,
+      "frameIntervals": 601,
+      "meanFps": 60,
+      "rafIntervalMedianMs": 16.7,
+      "rafIntervalP95Ms": 16.8,
+      "selectionToNextFrameP95Ms": 14.2,
+      "longTasks": {
+        "count": 0,
+        "maxMs": 0
+      },
+      "peakJsHeapMiB": 92.2
+    },
+    "drawMicrobench": {
+      "softwareGlyphValidation": [
+        {
+          "palette": "clustal",
+          "batched": true,
+          "meanDifference": 0.007385416666666667,
+          "changedFraction": 0
+        },
+        {
+          "palette": "identity",
+          "batched": true,
+          "meanDifference": 0.008875,
+          "changedFraction": 0
+        }
+      ],
+      "canvasLod1_14x18_dpr2": {
+        "medianDrawMs": 1.1,
+        "p95DrawMs": 1.3
+      },
+      "canvasLod1HtmlAtlas_14x18_dpr2": {
+        "medianDrawMs": 1,
+        "p95DrawMs": 1.4
+      },
+      "canvasLod1WithoutGlyphs_14x18_dpr2": {
+        "medianDrawMs": 0.3,
+        "p95DrawMs": 0.5
+      },
+      "canvasLod2_pixelOverview": {
+        "medianDrawMs": 1.3,
+        "p95DrawMs": 1.5
+      },
+      "overlaySelect": {
+        "medianDrawMs": 0,
+        "p95DrawMs": 0
+      },
+      "virtualSvgBaseline_14x18": {
+        "medianDrawMs": 12.3,
+        "p95DrawMs": 18.1
+      },
+      "drawSpeedupCanvasVsSvg": 11.2
+    },
+    "jsHeapMiB": 45.3,
+    "browserProcessTreeMemory": {
+      "peakSummedRssMiB": 1457.6,
+      "maxProcesses": 13,
+      "samples": 55,
+      "intervalMs": 250
+    },
+    "browserProcessTreeMemoryPhases": {
+      "before-first-viewer": {
+        "peakRssKiB": 1295200,
+        "samples": 1,
+        "startRssKiB": 1295552,
+        "startPssKiB": null
+      },
+      "loading-first-viewer": {
+        "peakRssKiB": 1380176,
+        "samples": 5,
+        "startRssKiB": 1295552,
+        "startPssKiB": null
+      },
+      "one-viewer-loaded": {
+        "peakRssKiB": 1344096,
+        "samples": 2,
+        "startRssKiB": 1344032,
+        "startPssKiB": null
+      },
+      "loading-second-viewer": {
+        "peakRssKiB": 1485824,
+        "samples": 4,
+        "startRssKiB": 1345840,
+        "startPssKiB": null
+      },
+      "two-viewers-interacting": {
+        "peakRssKiB": 1492608,
+        "samples": 40,
+        "startRssKiB": 1486464,
+        "startPssKiB": null
+      },
+      "after-disposal": {
+        "peakRssKiB": 1192208,
+        "samples": 2,
+        "startRssKiB": 1182576,
+        "startPssKiB": null
+      }
+    },
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M4",
+      "logicalCpus": 10,
+      "totalMemoryMiB": 16384,
+      "node": "v26.0.0",
+      "graphicsConfig": "browser default"
+    }
+  },
+  {
+    "dataset": "pfam-pf02294-stockholm",
+    "provenance": "Biopython Tests/Stockholm/pfam2.seed.txt; Pfam PF02294; see tests/fixtures/README.md",
+    "rows": 3,
+    "width": 59,
+    "embeddedTracks": 2,
+    "workerActive": true,
+    "firstPresentedFrameMs": 33.7,
+    "rafIntervalP95Ms": 16.8,
+    "frameIntervals": 601,
+    "browserProcessTreeMemory": {
+      "peakSummedRssMiB": 1231,
+      "maxProcesses": 12,
+      "samples": 41,
+      "intervalMs": 250
+    },
+    "browserProcessTreeMemoryPhases": {},
+    "collector": {
+      "platform": "darwin",
+      "kernel": "24.6.0",
+      "cpuModel": "Apple M4",
+      "logicalCpus": 10,
+      "totalMemoryMiB": 16384,
+      "node": "v26.0.0",
+      "graphicsConfig": "browser default"
+    }
+  }
+]

@@ -6,7 +6,7 @@ export const SANS = '-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica N
 export const MONO = 'ui-monospace,"SF Mono","Liberation Mono","DejaVu Sans Mono",monospace';
 
 export const PALETTES =
-  "Clustal,ClustalX,Taylor,Zappo,Hydrophobicity,Charge,Polarity,Conservation,Identity,BLOSUM62,Monochrome".split(",");
+  "Clustal,ClustalX,Taylor,Zappo,Hydrophobicity,Charge,Polarity,Conservation,Identity,BLOSUM62,Monochrome,Nucleotide".split(",");
 
 // Canvas2D palette tuples: [bg, trackBg, text, muted, tick, border, accent, wash, selFill, hoverFill, rowHover, ins]
 const mkCanvas = (bg: string, text: string, muted: string, border: string, acc: string, ins: string, dark: boolean): readonly string[] => [
@@ -41,6 +41,11 @@ const fillRR = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, 
   } else ctx.fillRect(x, y, w, h);
 };
 
+export const axisExtras = new WeakMap<ViewerController, {
+  row(ctx: CanvasRenderingContext2D, index: number, y: number, width: number): string;
+  ruler(): void;
+}>();
+
 export function drawAxes(controller: ViewerController, c: CanvasColors, nctx?: CanvasRenderingContext2D | null, rctx?: CanvasRenderingContext2D | null): void {
   const vp = controller.viewport;
   const model = controller.model;
@@ -54,11 +59,13 @@ export function drawAxes(controller: ViewerController, c: CanvasColors, nctx?: C
   const hovRow = controller.hoveredCell?.visibleRow ?? -1;
   const hovCol = controller.hoveredCell !== null ? (proj.visibleCols[controller.hoveredCell.visibleCol] ?? -1) : -1;
   const range = vp.getVisibleRange();
+  const extras = axisExtras.get(controller);
 
 
   if (nctx) {
+    const nameWidth = nctx.canvas.width / dpr;
     nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    nctx.clearRect(0, 0, GUTTER_W, vp.viewportHeight);
+    nctx.clearRect(0, 0, nameWidth, vp.viewportHeight);
     nctx.textBaseline = "middle";
     for (let vr = range.rowStart; vr < range.rowEnd; vr++) {
       const origRow = proj.visibleRows[vr];
@@ -69,20 +76,20 @@ export function drawAxes(controller: ViewerController, c: CanvasColors, nctx?: C
 
       if (isSel) {
         nctx.fillStyle = c[7];
-        fillRR(nctx, 6, top + 1, GUTTER_W - 12, Math.max(4, vp.cellHeight - 2), 7);
+        fillRR(nctx, 6, top + 1, nameWidth - 12, Math.max(4, vp.cellHeight - 2), 7);
       } else if (vr === hovRow) {
         nctx.fillStyle = c[10];
-        fillRR(nctx, 6, top + 1, GUTTER_W - 12, Math.max(4, vp.cellHeight - 2), 7);
+        fillRR(nctx, 6, top + 1, nameWidth - 12, Math.max(4, vp.cellHeight - 2), 7);
       }
 
-      const maxCh = isRef ? 18 : 22;
+      const maxCh = Math.max(2, Math.floor((nameWidth - (isRef ? 54 : 26)) / 6.7));
       nctx.font = `${isRef || isSel ? 600 : 400} 11px ${MONO}`;
       nctx.fillStyle = isSel ? (isDark ? "#4da3ff" : "#0062ce") : c[2];
-      const raw = model.rows[origRow].name;
-      nctx.fillText(raw.length > maxCh ? `${raw.slice(0, maxCh - 1)}…` : raw, 14, cy, GUTTER_W - (isRef ? 50 : 24));
+      const raw = extras?.row(nctx, origRow, top, nameWidth) ?? model.rows[origRow].name;
+      nctx.fillText(raw.length > maxCh ? `${raw.slice(0, maxCh - 1)}…` : raw, 14, cy, nameWidth - (isRef ? 50 : 24));
 
       if (isRef) {
-        const rx = GUTTER_W - 36;
+        const rx = nameWidth - 36;
         nctx.fillStyle = c[7];
         fillRR(nctx, rx, cy - 7, 26, 14, 7);
         nctx.fillStyle = isDark ? "#4da3ff" : "#0062ce";
@@ -96,6 +103,7 @@ export function drawAxes(controller: ViewerController, c: CanvasColors, nctx?: C
 
 
   if (rctx) {
+    extras?.ruler();
     rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     rctx.clearRect(0, 0, vp.viewportWidth, RULER_H);
     const step = vp.cellWidth >= 14 ? 5 : vp.cellWidth >= 6 ? 10 : 50;

@@ -32,6 +32,9 @@ import {
   ViewportGeometry,
 } from "./src/renderer/index.ts";
 import { createViewer } from "./src/viewer/index.ts";
+import { mountMsa } from "./src/viewer/host.ts";
+import { parseAlignmentStream } from "./src/parsers/index.ts";
+const checkHost = ${process.argv.includes("--host")};
 import { computeCompactColumnSummary } from "./src/worker/index.ts";
 
 function buildA3m(rows, width) {
@@ -137,8 +140,11 @@ async function runRealViewerRafBench(text, rows) {
   await phase("before-first-viewer");
   await phase("loading-first-viewer");
   const tStart = performance.now();
-  const viewer = createViewer(host, { presentation: "studio", theme: "light" });
-  await viewer.controller.load(text, { format: "a3m" });
+  const viewer = checkHost
+    ? mountMsa(host, {source:new Blob([text]), format:"a3m", presentation:"embedded"})
+    : createViewer(host, { presentation: "studio", theme: "light" });
+  if (checkHost) await viewer.ready;
+  else await viewer.controller.load(text, { format: "a3m" });
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   const firstPresentedFrameMs = performance.now() - tStart;
   const workerActive = viewer.controller.workerActive;
@@ -233,6 +239,7 @@ async function runRealViewerRafBench(text, rows) {
   const elapsed = rafDeltas.reduce((a, b) => a + b, 0);
   const res = {
     workerActive,
+    hostAdapter: checkHost,
     renderedCanvasVerified: true,
     canvasReadbackHint,
     firstPresentedFrameMs: Number(firstPresentedFrameMs.toFixed(1)),
@@ -517,6 +524,10 @@ async function runRealProteinFixture() {
 }
 
 window.__runBench = async () => {
+  // Exercise the reader-only fallback even on browsers with native async iteration.
+  const stream = new Blob([buildA3m(2,100)]).stream();
+  const check = await parseAlignmentStream({ getReader: () => stream.getReader() }, {format:"a3m"});
+  if (stream.locked || check.width!==100 || check.rowCount!==2) throw Error("Reader cleanup failed");
   const results = [];
   results.push(await runDataset(5000, 2000));
   results.push(await runDataset(10000, 2000));

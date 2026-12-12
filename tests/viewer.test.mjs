@@ -488,6 +488,9 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
         side.selectedIndex=1;
         side.dispatchEvent(new Event("change"));
         const moved=!!root.querySelector(".sl-side-stack .sl-column-filter");
+        const grip=root.querySelector(".sl-name-resize");
+        grip.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight"}));
+        const savedWidth=grip.getAttribute("aria-valuenow");
         const project=page("Project").querySelector(".sl-project");
         const originalClick=HTMLAnchorElement.prototype.click;
         let download;
@@ -506,6 +509,7 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
         root.dispatchEvent(new DragEvent("drop",{dataTransfer:transfer,bubbles:true,cancelable:true}));
         const status=project.querySelector("output");
         for(let i=0;!status.textContent.includes("Restored")&&i<150;i++)await new Promise(r=>setTimeout(r,10));
+        if(grip.getAttribute("aria-valuenow")!==savedWidth)throw Error("Project lost name width");
         if(!status.textContent.includes("Restored")||!viewer.controller.externalTracks.some(t=>t.id==="notes")||
            !root.querySelector(".sl-side-stack .sl-column-filter")||
            f.querySelectorAll("input")[1].value!=="Panel audit"||
@@ -520,6 +524,58 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
     });
     assert.equal(workbench.exceptionDetails,undefined,JSON.stringify(workbench.exceptionDetails));
     assert.deepEqual(workbench.result.value,{imported:true,cols:[2,3,4,8],figure:true,moved:true,reset:true});
+
+    const handle=await send("Runtime.evaluate",{
+      expression:`(()=>{
+        const v=window.__seqloomStudio;
+        v.dispatch({type:"setPresentation",presentation:"studio"});
+        const rect=v.root.querySelector(".sl-name-resize").getBoundingClientRect();
+        return {x:rect.left+4,y:rect.top+rect.height/2};
+      })()`,returnByValue:true,
+    });
+    const {x,y}=handle.result.value;
+    for(const [type,offset,buttons] of [["mouseMoved",0,0],["mousePressed",0,1],["mouseMoved",75,1],["mouseReleased",75,0]]){
+      await send("Input.dispatchMouseEvent",{type,x:x+offset,y,buttons,button:"left",clickCount:1});
+    }
+    const nameAudit=await send("Runtime.evaluate",{
+      expression:`(async()=>{
+        const v=window.__seqloomStudio,root=v.root,c=v.controller;
+        const frame=()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+        const names=root.querySelector(".sl-matrix .sl-gutter canvas");
+        const bar=root.querySelector(".sl-name-resize");
+        await frame();
+        const width=names.clientWidth;
+        if(width<250||width>260)throw Error("Drag width "+width);
+        bar.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight"}));
+        await frame();
+        if(names.clientWidth!==width+16)throw Error("Keyboard resize");
+        const edges=[".sl-stage",".sl-tracks canvas",".sl-ruler canvas"].map(sel=>root.querySelector(sel).getBoundingClientRect().left);
+        if(Math.max(...edges)-Math.min(...edges)>1)throw Error("Gutters diverged");
+        const data=Array.from({length:160},(_,i)=>">sample_"+i+"_"+"abc".repeat(32)+" description\\nACDE").join("\\n");
+        await c.load(data,{format:"fasta"});
+        v.dispatch({type:"setFilter",filter:{includeRows:Array.from({length:80},(_,i)=>i*2)}});
+        v.dispatch({type:"setSort",sort:"name-desc"});
+        v.dispatch({type:"setScroll",x:0,y:400});
+        await frame();
+        const row=c.projection.visibleRows[Math.floor((c.viewport.scrollY+8)/c.viewport.cellHeight)];
+        const expected=c.model.rows[row].name;
+        let copied;
+        Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async name=>copied=name}});
+        const rect=names.getBoundingClientRect();
+        names.dispatchEvent(new MouseEvent("contextmenu",{clientX:rect.left+5,clientY:rect.top+8,cancelable:true}));
+        delete navigator.clipboard;
+        if(copied!==expected)throw Error("Context row "+copied+" vs "+expected);
+        v.dispatch({type:"selection.set",target:{kind:"cell",origRow:row,column:1}});
+        await frame();
+        const title=root.querySelector(".sl-spec strong");
+        if(title.textContent!==expected || title.scrollWidth>title.clientWidth+1 || title.clientHeight<28)throw Error("Clipped inspector name");
+        bar.dispatchEvent(new MouseEvent("dblclick"));
+        await frame();
+        return names.clientWidth;
+      })()`,awaitPromise:true,returnByValue:true
+    });
+    assert.equal(nameAudit.exceptionDetails,undefined,JSON.stringify(nameAudit.exceptionDetails));
+    assert.equal(nameAudit.result.value,180);
 
     // API scrolling should retain the current canvas until the next paint, then
     // draw the new viewport. Focused selections must still update the inspector.
