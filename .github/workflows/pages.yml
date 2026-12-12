@@ -32,6 +32,7 @@ jobs:
         run: |
           mkdir -p site
           cp dist/studio/seqloom-studio.html site/index.html
+          cp dist/studio/shared-views.html site/shared-views.html
           touch site/.nojekyll
           test -s site/index.html
       - uses: actions/upload-pages-artifact@v3

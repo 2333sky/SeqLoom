@@ -282,9 +282,14 @@ try {
   writeFileSync(join(temp, 'consumer.ts'), `import { ViewerController } from 'seqloom/headless';
 import { mountColumnFilter } from 'seqloom/components';
 import { mountAlignmentMatrix } from 'seqloom/matrix';
+import { mountColumnRuler, mountTracks } from 'seqloom/workbench';
+import { defaultLayout, readLayout } from 'seqloom/studio';
+readLayout(defaultLayout());
 const controller = new ViewerController();
 mountColumnFilter(document.body, {controller}).dispose();
 mountAlignmentMatrix(document.body, {controller}).dispose();
+mountColumnRuler(document.body,{controller}).dispose();
+mountTracks(document.body,{controller,trackIds:["logo"]}).dispose();
 import { parseAlignment, type SourceMeta } from 'seqloom';\nconst m = parseAlignment('>a\\nAAAA', {format:'fasta'});\nconst s: SourceMeta = m.source; console.log(s.chainMetadataStatus);\n`);
   run(process.execPath, [join(repo, 'node_modules/typescript/bin/tsc'), '--noEmit', '--target', 'ES2022', '--module', 'NodeNext', '--moduleResolution', 'NodeNext', '--skipLibCheck', join(temp, 'consumer.ts')], temp);
   const workerPath = join(temp, 'node_modules/seqloom/dist/worker/entry.js');

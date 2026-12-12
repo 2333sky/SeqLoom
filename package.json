@@ -55,6 +55,10 @@
       "types": "./dist/viewer/components.d.ts",
       "import": "./dist/viewer/components.js"
     },
+    "./studio": {
+      "types": "./dist/studio/index.d.ts",
+      "import": "./dist/studio/index.js"
+    },
     "./workbench": {
       "types": "./dist/viewer/workbench.d.ts",
       "import": "./dist/viewer/workbench.js"

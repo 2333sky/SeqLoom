@@ -385,6 +385,51 @@ test("SL-AC09: Built offline Studio HTML renders in real Headless Chromium with 
       assert.equal(image.alpha, 0);
     }
 
+    const workbench = await send("Runtime.evaluate", {
+      expression: `(async()=>{
+        const viewer=window.__seqloomStudio, root=viewer.root;
+        const press=(host,text)=>{
+          const button=[...host.querySelectorAll("button")].find(b=>b.textContent.trim()===text);
+          if(!button) throw Error("Missing "+text);
+          button.click();
+        };
+        const d=root.querySelector(".sl-tools");
+        press(root,"Workbench");
+        const page=name=>{press(d.querySelector("nav"),name);return d.querySelector("fieldset:not([hidden])");};
+        const a=page("Annotations");
+        press(a,"TSV example");
+        press(a,"Import");
+        const imported=viewer.controller.externalTracks.some(t=>t.id==="notes");
+        const s=page("Sites");
+        s.querySelector("input").value="2-4,8";
+        press(s,"Show selected");
+        const cols=[...viewer.controller.projection.visibleCols];
+        const f=page("Figure");
+        f.querySelectorAll("input")[1].value="Panel audit";
+        press(f,"Preview");
+        const img=f.querySelector("img");
+        await img.decode();
+        const svg=await (await fetch(img.src)).text();
+        const layout=page("Layout");
+        const tabbed=layout.querySelector("input[type=checkbox]");
+        tabbed.click();
+        const tabCount=root.querySelectorAll(".sl-panel-tabs button").length;
+        if(tabCount!==3) throw Error("Left tabs "+tabCount);
+        const side=layout.querySelector("select");
+        side.selectedIndex=1;
+        side.dispatchEvent(new Event("change"));
+        const moved=!!root.querySelector(".sl-side-stack .sl-column-filter");
+        press(layout,"Reset layout");
+        press(s,"Reset columns");
+        viewer.dispatch({type:"track.remove",trackId:"notes"});
+        press(d,"Close");
+        return {imported,cols,figure:svg.includes("Panel audit")&&svg.includes("Site A"),moved,reset:!!root.querySelector(".sl-sidebar .sl-column-filter")};
+      })()`,
+      awaitPromise:true, returnByValue:true,
+    });
+    assert.equal(workbench.exceptionDetails,undefined,JSON.stringify(workbench.exceptionDetails));
+    assert.deepEqual(workbench.result.value,{imported:true,cols:[2,3,4,8],figure:true,moved:true,reset:true});
+
     // API scrolling should retain the current canvas until the next paint, then
     // draw the new viewport. Focused selections must still update the inspector.
     const interactionAudit = await send("Runtime.evaluate", {

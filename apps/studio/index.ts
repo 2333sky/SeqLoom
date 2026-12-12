@@ -1,3 +1,4 @@
+import { mountStudioTools } from "../../src/studio/tools.ts";
 import type { TrackSpec } from "../../src/core/tracks.ts";
 import { createViewer } from "../../src/viewer/dom-viewer.ts";
 import { registerSeqLoomViewer } from "../../src/viewer/web-component.ts";
@@ -89,6 +90,8 @@ if (mountEl) {
     locale: navigator.language?.startsWith("zh") ? "zh" : "en",
     tracks: DEMO_TRACKS,
   });
+
+  mountStudioTools(viewer, navigator.language?.startsWith("zh") ? "zh" : "en");
 
   // Expose on window for debugging/automated browser verification
   (window as unknown as { __seqloomStudio?: typeof viewer }).__seqloomStudio = viewer;
