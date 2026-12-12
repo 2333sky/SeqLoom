@@ -263,6 +263,7 @@ export class ViewerController {
     }
     const hasFilter =
       this.#sort !== "original" ||
+      f.includeRows !== undefined ||
       f.nameQuery !== undefined ||
       f.minIdentity !== undefined ||
       f.minCoverage !== undefined ||
@@ -681,9 +682,9 @@ export class ViewerController {
     this.#theme = snapshot.theme;
     this.#logoMode = snapshot.logoMode;
     this.#sort = snapshot.sort;
-    this.#filter = { ...snapshot.filter };
+
     this.#builtInTracks = new Set(snapshot.tracks.builtInVisible);
-    applied.push("palette", "presentation", "theme", "logoMode", "sort", "filter", "tracks.builtInVisible");
+    applied.push("palette", "presentation", "theme", "logoMode", "sort", "tracks.builtInVisible");
 
     if (!this.#model) {
       if (snapshot.selection) skip("selection", "no-model-loaded");
@@ -724,6 +725,7 @@ export class ViewerController {
     }
 
     if (reason !== null) {
+      skip("filter", reason);
       if (snapshot.referenceRowId) skip("referenceRowId", reason);
       if (snapshot.selection) skip("selection", reason);
       if (snapshot.tracks.external.length > 0) {
@@ -743,6 +745,9 @@ export class ViewerController {
         if (kept.length > 0) applied.push("tracks.external");
       }
     } else {
+      this.#filter = { ...snapshot.filter };
+      applied.push("filter");
+      if (!snapshot.selection) this.#selection = null;
       if (snapshot.referenceRowId) {
         const idx = m.findRowById(snapshot.referenceRowId);
         if (idx !== null) {

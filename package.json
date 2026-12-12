@@ -55,6 +55,10 @@
       "types": "./dist/viewer/components.d.ts",
       "import": "./dist/viewer/components.js"
     },
+    "./workbench": {
+      "types": "./dist/viewer/workbench.d.ts",
+      "import": "./dist/viewer/workbench.js"
+    },
     "./matrix": {
       "types": "./dist/viewer/matrix.d.ts",
       "import": "./dist/viewer/matrix.js"

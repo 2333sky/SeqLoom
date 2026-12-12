@@ -1,0 +1,86 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
+import React, {act} from "react";
+import {createRoot} from "react-dom/client";
+import { ViewerController } from "../src/viewer/headless.ts";
+import {mountSiteInspector,mountReferenceSelector,linkViews,createWidgetRegistry,createReactWidget,registerWidgetElement} from "../src/viewer/workbench.ts";
+const {window} = new JSDOM("<body></body>");
+Object.assign(globalThis, {window,document:window.document,customElements:window.customElements,
+  HTMLElement:window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
+
+test("search beyond row 200, page insertions and reset on selection change",async()=>{
+  const c = new ViewerController();
+  const host = document.createElement("div");
+  const ref = mountReferenceSelector(host,{controller:c});
+  mountSiteInspector(host,{controller:c});
+  await c.load(Array.from({length:201},(_,i)=>">s"+i+"\nAaaCD").join("\n"),{format:"a3m"});
+  const input=host.querySelector("input");
+  input.value="s200";
+  input.dispatchEvent(new window.Event("input"));
+  assert.equal(host.querySelector("option").value,"r200");
+  input.dispatchEvent(new window.Event("change"));
+  assert.equal(c.referenceRow,200);
+  c.selectFromUser({kind:"insertion-boundary",afterMatchColumn:1});
+  assert.equal(host.querySelectorAll("code").length,20);
+  host.querySelectorAll("button")[1].click();
+  assert.equal(host.querySelector(".sl-ins span").textContent,"s20");
+  c.selectFromUser({kind:"column",column:1});
+  assert.equal(host.querySelector(".sl-ins span").textContent,"s0");
+  ref.dispose();
+  c.dispose();
+  assert.equal(host.childElementCount,0);
+});
+
+test("linked controllers propagate once, skip unrelated models and unlink cleanly",async()=>{
+  const a=new ViewerController(), b=new ViewerController(), other=new ViewerController();
+  const data=">a\nACDE\n>b\nACDF";
+  const model=await a.load(data,{format:"fasta"});
+  await b.load(model);
+  await other.load(data,{format:"fasta"});
+  const group=linkViews([a,b,other],{selection:true,reference:true,viewport:true});
+  let events=0;
+  b.subscribe(e=>{if(e.type==="selection.changed")events++});
+  a.selectFromUser({kind:"column",column:2});
+  assert.equal(b.selection.column,2);
+  assert.equal(events,0);
+  assert.equal(other.selection,null);
+  a.dispatch({type:"setReference",rowId:"r1"});
+  assert.equal(b.referenceRow,1);
+  a.dispatch({type:"setZoom",cellWidth:22});
+  assert.equal(b.viewport.cellWidth,22);
+  b.dispatch({type:"setFilter",filter:{includeRows:[1]}});
+  assert.deepEqual([...b.projection.visibleRows],[1]);
+  a.dispatch({type:"setZoom",cellWidth:18});
+  assert.equal(b.viewport.cellWidth,22);
+  group.dispose();
+  a.selectFromUser(null);
+  assert.equal(b.selection.column,2);
+  for(const c of [a,b,other])c.dispose();
+});
+
+test("React strict mode, custom element reconnect, and trusted registry teardown",async()=>{
+  const controller=new ViewerController();
+  const host=document.createElement("div");
+  const Widget=createReactWidget(React,mountReferenceSelector);
+  const root=createRoot(host);
+  await act(()=>root.render(React.createElement(React.StrictMode,null,React.createElement(Widget,{controller}))));
+  assert.equal(host.querySelectorAll("input").length,1);
+  await act(()=>root.unmount());
+  registerWidgetElement("sl-test-ref",mountReferenceSelector);
+  const element=document.createElement("sl-test-ref");
+  element.controller=controller;
+  document.body.append(element);
+  element.remove();
+  assert.equal(element.childElementCount,0);
+  document.body.append(element);
+  assert.equal(element.querySelectorAll("input").length,1);
+  const registry=createWidgetRegistry();
+  const remove=registry.register("ref",mountReferenceSelector);
+  registry.mount("ref",host,controller);
+  remove();
+  assert.throws(()=>registry.mount("ref",host,controller));
+  controller.dispose();
+  assert.equal(host.childElementCount+element.childElementCount,0);
+  element.remove();
+});
