@@ -13,6 +13,7 @@ const TARGETS = [
   { name: "seqloom/headless", entry: "src/viewer/headless.ts" },
   { name: "seqloom/components", entry: "src/viewer/components.ts" },
   { name: "seqloom/matrix", entry: "src/viewer/matrix.ts" },
+  { name: "seqloom/workbench", entry: "src/viewer/workbench.ts" },
   { name: "seqloom/viewer (full interactive SDK + Web Component)", entry: "src/viewer/index.ts", budgetGzipKiB: 50 },
 ];
 

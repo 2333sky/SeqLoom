@@ -1,15 +1,19 @@
+const TRACK_IDS = ["logo", "conservation", "coverage", "insertion"] as const;
+
+import { PALETTES, GUTTER_W, RULER_H, SANS, MONO, CANVAS_LIGHT, CANVAS_DARK, activeBands, drawAxes } from "./axes.ts";
+import { el } from "./elements.ts";
+import { inspectorRenderer } from "./inspector.ts";
+import { mountReferenceSelector } from "./reference.ts";
 import { createMatrixSurface, chooseCanvasContextOptions, sizeCanvas } from "./matrix-surface.ts";
 import { mountColumnFilter, parseColumnRanges } from "./column-filter.ts";
-import { logoLetterColor, resolveCellColor, type PaletteName } from "../core/palettes.ts";
+import type { PaletteName } from "../core/palettes.ts";
 import type { RowSortMode } from "../core/projection.ts";
-import { projectTrack } from "../core/tracks.ts";
 import { SeqLoomError } from "../core/errors.ts";
 import { DEFAULT_EXPORT_LIMITS, type FigureSpec } from "../export/figure-spec.ts";
 import { injectPngPhysChunk } from "../export/png.ts";
 import type { SvgExportResult } from "../export/svg.ts";
-import { mixTileHex } from "../renderer/matrix-canvas.ts";
 import { MinimapCanvasRenderer, minimapPointToScroll } from "../renderer/minimap-canvas.ts";
-import { TracksCanvasRenderer, type TrackBandRenderSpec } from "../renderer/tracks-canvas.ts";
+import { TracksCanvasRenderer } from "../renderer/tracks-canvas.ts";
 import type { WorkerPortLike } from "../worker/protocol.ts";
 import { ViewerController } from "./controller.ts";
 import { resolveI18n, type I18nDictionary } from "./i18n.ts";
@@ -39,16 +43,6 @@ export interface SeqLoomViewerInstance {
   dispose(): void;
 }
 
-const GUTTER_W = 180;
-const RULER_H = 28;
-const SANS = '-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","Liberation Sans","PingFang SC","Noto Sans CJK SC",sans-serif';
-const MONO = 'ui-monospace,"SF Mono","Liberation Mono","DejaVu Sans Mono",monospace';
-
-const PALETTES =
-  "Clustal,ClustalX,Taylor,Zappo,Hydrophobicity,Charge,Polarity,Conservation,Identity,BLOSUM62,Monochrome".split(",");
-
-const TRACK_IDS = ["logo", "conservation", "coverage", "insertion"] as const;
-
 const SORTS: readonly [RowSortMode, string][] = [
   ["original", "Original order"],
   ["identity-desc", "Identity (high first)"],
@@ -67,8 +61,6 @@ const I_SUN = "M8 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h
 const I_PANELL = `${BOX}M6 3v10`;
 const I_PANELR = `${BOX}M10 3v10`;
 const I_DL = `${TRAY}M5 7l3 3 3-3`;
-const I_FIND = "M7 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM13 13l-3-3";
-const CHEV_BG = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238e8e93' stroke-width='1.5'/%3E%3C/svg%3E")`;
 
 function icon(d: string): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
@@ -81,19 +73,10 @@ function icon(d: string): SVGSVGElement {
   return s;
 }
 
-// Canvas2D palette tuples: [bg, trackBg, text, muted, tick, border, accent, wash, selFill, hoverFill, rowHover, ins]
-const mkCanvas = (bg: string, text: string, muted: string, border: string, acc: string, ins: string, dark: boolean): readonly string[] => [
-  bg, bg, text, muted, dark ? "rgba(235,235,245,0.22)" : "rgba(60,60,67,0.22)", border,
-  acc, `${acc}${dark ? "28" : "18"}`, `${acc}${dark ? "38" : "24"}`, `${acc}${dark ? "14" : "0b"}`, dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.035)", ins,
-];
-const CANVAS_LIGHT = mkCanvas("#ffffff", "#1d1d1f", "#515155", "rgba(60,60,67,0.07)", "#007aff", "#ff9500", false);
-const CANVAS_DARK = mkCanvas("#1c1c1e", "#f5f5f7", "#98989f", "rgba(255,255,255,0.06)", "#0a84ff", "#ff9f0a", true);
-type CanvasColors = readonly string[];
-
 const VIEWER_STYLES =
-  `:host,.sl-root{--sl-bg:#fff;--sl-surface:#f2f2f7;--sl-text:#1d1d1f;--sl-muted:#515155;--sl-border:rgba(60,60,67,.1);--sl-accent:#007aff;--af:#0071ec;--at:#0062ce;--c:#fff;--f:rgba(120,120,128,.1);--fh:rgba(120,120,128,.16);--sw:#d8d8de;--g:rgba(246,246,249,.78);--sh:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.035);--sc:0 .5px 1px rgba(0,0,0,.05),0 2px 8px rgba(0,0,0,.025);--e:cubic-bezier(.32,.72,0,1);--sl-font-sans:${SANS};--sl-font-mono:${MONO};color-scheme:light;display:flex;flex-direction:column;width:100%;height:100%;background:var(--sl-surface);color:var(--sl-text);font:13px/1.45 var(--sl-font-sans);font-variant-numeric:tabular-nums;overflow:hidden;user-select:none}` +
+  `:host,.sl-root{--sl-bg:#fff;--sl-surface:#f2f2f7;--sl-text:#1d1d1f;--sl-muted:#515155;--sl-border:rgba(60,60,67,.1);--sl-accent:#007aff;--af:#0071ec;--at:#0062ce;--c:#fff;--f:rgba(120,120,128,.1);--fh:rgba(120,120,128,.16);--sw:#d8d8de;--g:rgba(246,246,249,.78);--sh:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.035);--sc:0 .5px 1px rgba(0,0,0,.05),0 2px 8px rgba(0,0,0,.025);--sl-font-sans:${SANS};--sl-font-mono:${MONO};color-scheme:light;display:flex;flex-direction:column;width:100%;height:100%;background:var(--sl-surface);color:var(--sl-text);font:13px/1.45 var(--sl-font-sans);font-variant-numeric:tabular-nums;overflow:hidden;user-select:none}` +
   `.sl-root[data-theme=dark]{color-scheme:dark;--sl-bg:#1c1c1e;--sl-surface:#141416;--sl-text:#f5f5f7;--sl-muted:#98989f;--sl-border:rgba(255,255,255,.08);--sl-accent:#0a84ff;--af:#0974df;--at:#4da3ff;--c:#242426;--f:rgba(120,120,128,.22);--fh:rgba(120,120,128,.32);--sw:#39393d;--g:rgba(28,28,30,.78);--sh:0 4px 20px rgba(0,0,0,.35);--sc:0 2px 10px rgba(0,0,0,.22)}` +
-  `.sl-root *{box-sizing:border-box}.sl-root [hidden]{display:none!important}.sl-root svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.sl-seg svg,.sl-search svg,.sl-export svg{width:13px;height:13px}` +
+  `.sl-root *{box-sizing:border-box}.sl-root [hidden]{display:none!important}.sl-root svg{width:14px;height:14px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.sl-seg svg,.sl-export svg{width:13px;height:13px}` +
   `.sl-col{display:flex;flex-direction:column}.sl-row{display:flex;align-items:center}.sl-bb{border-bottom:1px solid var(--sl-border)}.sl-mono,.sl-ins>code{font-family:var(--sl-font-mono)}.sl-cut{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sl-muted{color:var(--sl-muted);font-size:11.5px}` +
   `.sl-toolbar{gap:10px;min-height:52px;padding:0 16px;flex-wrap:wrap;background:var(--g);backdrop-filter:blur(20px) saturate(180%);border-bottom:1px solid var(--sl-border)}` +
   `.sl-brand{gap:8px;font:600 15px/1 var(--sl-font-sans)}` +
@@ -105,17 +88,14 @@ const VIEWER_STYLES =
   `.sl-primary{border-radius:999px;padding:0 14px;background:var(--af);color:#fff}` +
   `.sl-seg{height:30px;padding:2px;border-radius:9px;background:var(--f);gap:2px}.sl-seg .sl-btn{height:26px;border-radius:7px;background:0}` +
   `.sl-zoom{min-width:48px;padding:0 8px;background:var(--c)!important;font-size:12px}` +
-  `.sl-root select,.sl-root input[type=text]{padding:0 10px;font-weight:400}.sl-root select{cursor:pointer;appearance:none;padding-right:28px;background:var(--f) ${CHEV_BG} no-repeat right 10px center/10px 6px}` +
-  `.sl-search{position:relative}.sl-search svg{position:absolute;left:9px;color:var(--sl-muted);pointer-events:none}.sl-root .sl-search input{width:100%;padding-left:29px}` +
+  `.sl-root select,.sl-root input[type=text]{padding:0 10px;font-weight:400}.sl-root select{cursor:pointer;}` +
   `.sl-body,.sl-matrix{flex:1;min-height:0;display:flex;position:relative;overflow:hidden}` +
   `.sl-sidebar,.sl-inspector{flex-shrink:0;padding:10px 12px 12px;overflow-y:auto;gap:10px}.sl-sidebar{width:236px}.sl-inspector{width:280px;user-select:text}` +
   `.sl-card{background:var(--c);border-radius:12px;padding:12px;box-shadow:var(--sc)}` +
   `.sl-column-filter .sl-row{gap:4px;flex-wrap:wrap}.sl-column-filter output{margin-left:auto}` +
   `.sl-sidebar section{gap:10px}.sl-sidebar h3,.sl-stitle{margin:0;font-size:12px;font-weight:600;letter-spacing:-.01em}.sl-sidebar .sl-col{gap:4px}.sl-sidebar label{font-size:11.5px;font-weight:500;color:var(--sl-muted)}.sl-sidebar select,.sl-sidebar input[type=text]{width:100%}` +
   `.sl-check{justify-content:space-between;gap:8px;height:28px;padding:0 2px;cursor:pointer;font-size:12.5px!important;font-weight:400!important;color:var(--sl-text)!important}` +
-  `.sl-check input{appearance:none;position:relative;width:32px;height:18px;margin:0;border-radius:999px;background:var(--sw);cursor:pointer;flex-shrink:0;transition:background .22s var(--e)}` +
-  `.sl-check input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22);transition:transform .22s var(--e)}` +
-  `.sl-check input:checked{background:var(--af)}.sl-check input:checked::after{transform:translateX(14px)}` +
+  `.sl-check input{appearance:none;width:32px;height:18px;margin:0;border-radius:10px;background:radial-gradient(circle at 9px,#fff 6px,transparent 7px) var(--sw);cursor:pointer}.sl-check input:checked{background-color:var(--af);transform:rotate(180deg)}` +
   `.sl-export{margin-top:auto}.sl-grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}` +
   `.sl-center{flex:1;min-width:0;position:relative;overflow:hidden;margin:10px 0 12px;border-radius:14px;background:var(--sl-bg);box-shadow:var(--sh);border:.5px solid var(--sl-border)}` +
   `.sl-minimap{height:24px;padding:5px 12px}.sl-minimap canvas{width:100%;height:14px;cursor:pointer}` +
@@ -147,17 +127,6 @@ function applyThemeTokens(node: HTMLElement, tokens?: ThemeTokens): void {
     const v = tokens[k as keyof ThemeTokens];
     if (v) node.style.setProperty(`--sl-${css ?? k}`, v);
   }
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(
-  tag: K,
-  className?: string,
-  text?: string,
-): HTMLElementTagNameMap[K] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
 }
 
 function mkBtn(
@@ -338,29 +307,24 @@ export function createViewer(
   const sidebar = el("aside", "sl-col sl-sidebar");
   const filterSec = el("section", "sl-col sl-card");
 
-  const searchWrap = el("div", "sl-row sl-search");
   const searchInput = el("input");
   searchInput.type = "text";
   searchInput.placeholder = dict.searchPlaceholder;
   searchInput.addEventListener("input", () => {
     disp({ type: "setFilter", filter: { ...controller.filter, nameQuery: searchInput.value.trim() || undefined } });
   });
-  searchWrap.append(icon(I_FIND), searchInput);
 
   const sortSelect = el("select");
   fillSelect(sortSelect, SORTS);
   sortSelect.addEventListener("change", () => disp({ type: "setSort", sort: sortSelect.value as RowSortMode }));
 
-  const refSelect = el("select");
-  refSelect.addEventListener("change", () => {
-    if (refSelect.value) disp({ type: "setReference", rowId: refSelect.value });
-  });
   filterSec.append(
-    mkField(dict.rowsLabel, searchWrap),
+    mkField(dict.rowsLabel, searchInput),
     mkField(dict.sort, sortSelect),
-    mkField(dict.reference, refSelect),
+
   );
 
+  const reference = mountReferenceSelector(filterSec, { controller, label: dict.reference });
   const columnFilter = mountColumnFilter(filterSec, { controller, locale: options.locale });
 
   const trackLabels: Record<string, string> = {
@@ -499,6 +463,7 @@ export function createViewer(
 
   const inspector = el("aside", "sl-col sl-inspector");
   inspector.setAttribute("aria-label", dict.inspector);
+  const renderInspector = inspectorRenderer(inspector, controller, dict, isZh, resolveTheme);
 
   body.append(sidebar, center, inspector);
   root.append(toolbar, errorBanner, body);
@@ -568,22 +533,6 @@ export function createViewer(
     scheduleRender(true, true, true);
   }
 
-  function getActiveTrackBands(): TrackBandRenderSpec[] {
-    if (!features.tracks || !controller.model) return [];
-    const bands: TrackBandRenderSpec[] = [];
-    for (const id of controller.builtInTracks) {
-      if (id === "insertion" && controller.model.source.format !== "a3m") continue;
-      bands.push({ id, kind: id, height: id === "logo" ? 56 : id === "conservation" ? 26 : 20 });
-    }
-    for (const t of controller.model.embeddedTracks) {
-      if (t.visible !== false) bands.push({ id: t.id, kind: "external", height: t.height ?? 20, track: t });
-    }
-    for (const t of controller.externalTracks) {
-      if (t.visible !== false) bands.push({ id: t.id, kind: "external", height: t.height ?? 26, track: t });
-    }
-    return bands;
-  }
-
   function syncCanvasSizes(): void {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     const rect = stage.getBoundingClientRect();
@@ -603,7 +552,7 @@ export function createViewer(
     sizeCanvas(seqNamesCanvas, GUTTER_W, vh, dpr);
     sizeCanvas(rulerCanvas, vw, RULER_H, dpr);
 
-    const bands = getActiveTrackBands();
+    const bands = features.tracks ? activeBands(controller) : [];
     const tracksH = bands.reduce((s, b) => s + b.height, 0);
     tracksRow.hidden = tracksH === 0;
     if (tracksH > 0) {
@@ -648,272 +597,6 @@ export function createViewer(
     }
   }
 
-  const fillRR = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void => {
-    if (ctx.roundRect) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, w, h, r);
-      ctx.fill();
-    } else ctx.fillRect(x, y, w, h);
-  };
-
-  function renderGutterAndRuler(c: CanvasColors): void {
-    const model = controller.model;
-    const proj = controller.projection;
-    if (!model || !proj) return;
-    const dpr = vp.dpr;
-    const isDark = resolveTheme() === "dark";
-    const sel = controller.selection;
-    const selRow = sel && (sel.kind === "cell" || sel.kind === "row") ? sel.origRow : -1;
-    const selCol = sel && (sel.kind === "cell" || sel.kind === "column") ? sel.column : -1;
-    const hovRow = controller.hoveredCell?.visibleRow ?? -1;
-    const hovCol = controller.hoveredCell !== null ? (proj.visibleCols[controller.hoveredCell.visibleCol] ?? -1) : -1;
-    const range = vp.getVisibleRange();
-
-    const nctx = context2d(seqNamesCanvas);
-    if (nctx) {
-      nctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      nctx.clearRect(0, 0, GUTTER_W, vp.viewportHeight);
-      nctx.textBaseline = "middle";
-      for (let vr = range.rowStart; vr < range.rowEnd; vr++) {
-        const origRow = proj.visibleRows[vr];
-        const top = vp.rowToViewportY(vr);
-        const cy = top + vp.cellHeight / 2;
-        const isRef = origRow === controller.referenceRow;
-        const isSel = origRow === selRow;
-
-        if (isSel) {
-          nctx.fillStyle = c[7];
-          fillRR(nctx, 6, top + 1, GUTTER_W - 12, Math.max(4, vp.cellHeight - 2), 7);
-        } else if (vr === hovRow) {
-          nctx.fillStyle = c[10];
-          fillRR(nctx, 6, top + 1, GUTTER_W - 12, Math.max(4, vp.cellHeight - 2), 7);
-        }
-
-        const maxCh = isRef ? 18 : 22;
-        nctx.font = `${isRef || isSel ? 600 : 400} 11px ${MONO}`;
-        nctx.fillStyle = isSel ? (isDark ? "#4da3ff" : "#0062ce") : c[2];
-        const raw = model.rows[origRow].name;
-        nctx.fillText(raw.length > maxCh ? `${raw.slice(0, maxCh - 1)}…` : raw, 14, cy, GUTTER_W - (isRef ? 50 : 24));
-
-        if (isRef) {
-          const rx = GUTTER_W - 36;
-          nctx.fillStyle = c[7];
-          fillRR(nctx, rx, cy - 7, 26, 14, 7);
-          nctx.fillStyle = isDark ? "#4da3ff" : "#0062ce";
-          nctx.font = `600 9.5px ${SANS}`;
-          nctx.textAlign = "center";
-          nctx.fillText("Ref", rx + 13, cy + 0.5);
-          nctx.textAlign = "left";
-        }
-      }
-    }
-
-    const rctx = context2d(rulerCanvas);
-    if (rctx) {
-      rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      rctx.clearRect(0, 0, vp.viewportWidth, RULER_H);
-      const step = vp.cellWidth >= 14 ? 5 : vp.cellWidth >= 6 ? 10 : 50;
-      rctx.textAlign = "center";
-      rctx.textBaseline = "middle";
-      rctx.lineWidth = 1;
-      for (let vc = range.colStart; vc < range.colEnd; vc++) {
-        const origCol = proj.visibleCols[vc];
-        const x = vp.colToViewportX(vc);
-        const cx = x + vp.cellWidth / 2;
-        const isSel = origCol === selCol;
-        const active = isSel || origCol === hovCol;
-        const nearSel = selCol > 0 && Math.abs(origCol - selCol) === 1 && vp.cellWidth < 28;
-        const major = ((origCol === 1 || origCol % step === 0) && !nearSel) || active;
-        if (isSel) {
-          const pw = Math.max(22, Math.min(vp.cellWidth + 4, 28));
-          rctx.fillStyle = isDark ? "#0a84ff" : "#0071ec";
-          fillRR(rctx, cx - pw / 2, 5, pw, 18, 9);
-          rctx.fillStyle = "#ffffff";
-          rctx.font = `600 10.5px ${MONO}`;
-          rctx.fillText(String(origCol), cx, 14.5);
-          continue;
-        }
-        if (major) {
-          rctx.fillStyle = active ? c[6] : c[3];
-          rctx.font = `${active ? 600 : 400} 10px ${MONO}`;
-          rctx.fillText(String(origCol), cx, 12);
-        }
-        if (major || vp.cellWidth >= 10) {
-          rctx.strokeStyle = active ? c[6] : c[4];
-          rctx.beginPath();
-          rctx.moveTo(cx, major ? 21 : 23);
-          rctx.lineTo(cx, RULER_H);
-          rctx.stroke();
-        }
-      }
-    }
-  }
-
-  function renderInspector(): void {
-    inspector.textContent = "";
-    const isDark = resolveTheme() === "dark";
-    const model = controller.model;
-    const proj = controller.projection;
-    const snap = controller.inspectSelection(20, 0);
-
-    if (!snap) {
-      const sec = el("div", "sl-col sl-card");
-      sec.append(el("strong", "sl-stitle", dict.inspector), el("p", "sl-muted", dict.noSelection));
-      inspector.append(sec);
-      return;
-    }
-
-    // 1. Specimen Hero Card
-    const specCard = el("div", "sl-col sl-card");
-    const spec = el("div", "sl-row sl-spec");
-    const swatch = el("div", "sl-row sl-swatch", snap.symbol ?? "–");
-    if (model && snap.origRow !== null && snap.column !== null) {
-      const cc = resolveCellColor(controller.palette, {
-        code: model.codeAt(snap.origRow, snap.column),
-        referenceCode: model.codeAt(controller.referenceRow, snap.column),
-        columnStats: snap.columnStats ?? undefined,
-      });
-      if (cc.bg !== "transparent") {
-        swatch.style.background = mixTileHex(cc.bg, isDark, false);
-      }
-    }
-    const sInfo = el("div", "sl-col");
-    const nameEl = el("strong", "sl-cut", snap.rowName ?? (snap.column !== null ? `Column ${snap.column}` : "Site"));
-    if (snap.rowName) nameEl.title = snap.rowName;
-    const coordParts: string[] = [];
-    if (snap.column !== null) coordParts.push(`Col ${snap.column}`);
-    if (snap.residuePosition !== null) coordParts.push(`Res ${snap.residuePosition}`);
-    else if (snap.residueReason) coordParts.push(snap.residueReason);
-    if (snap.rowId) coordParts.push(snap.rowId);
-    sInfo.append(nameEl);
-    if (coordParts.length > 0) sInfo.append(el("span", "sl-muted", coordParts.join(" · ")));
-    spec.append(swatch, sInfo);
-    specCard.append(spec);
-    inspector.append(specCard);
-
-    // 2. Site Annotations Card (pLDDT, Secondary structure, DMS variants with concrete data)
-    const mkTag = (text: string, col: string, cls = "sl-tag") => {
-      const tag = el("span", cls, text);
-      tag.style.background = mixTileHex(col, isDark, false);
-      tag.style.color = isDark ? "#f5f5f7" : col;
-      return tag;
-    };
-    const activeTracks = [...(model?.embeddedTracks ?? []), ...controller.externalTracks].filter((t) => t.visible !== false);
-    if (model && proj && snap.column !== null && activeTracks.length > 0) {
-      const annCard = el("div", "sl-col sl-card");
-      annCard.style.gap = "6px";
-      annCard.append(el("h3", "sl-stitle", isZh ? "位点注释与变异" : "Annotations"));
-      let added = 0;
-
-      for (const t of activeTracks) {
-        const pt = projectTrack(model, proj, t);
-        if (pt.kind === "scalar") {
-          const hit = pt.scalarMatchPoints.find((p) => p.origCol === snap.column);
-          if (hit) {
-            const row = el("div", "sl-row sl-ann");
-            const right = el("strong", "", hit.value.toFixed(1));
-            row.append(el("span", "sl-muted", t.label), right);
-            annCard.append(row);
-            added++;
-          }
-        } else if (pt.kind === "marker") {
-          const here = pt.markerPoints.filter((m) => m.kind === "match" && m.origCol === snap.column);
-          const unit = t.provenance?.units ? ` ${t.provenance.units}` : "";
-          
-          const head = el("div", "sl-row sl-head");
-          head.append(el("span", "sl-muted", t.label), el("span", "sl-muted", `${here.length}/${pt.markerPoints.length}`));
-          annCard.append(head);
-          if (here.length > 0) {
-            for (const m of here) {
-              const row = el("div", "sl-row sl-ann");
-              const col = m.item.color ?? "#d70015";
-              const left = el("strong", "sl-cut", m.item.label ?? `${m.item.residue ?? ""}${m.item.position}${m.item.alt ?? ""}`);
-              const mv = m.item.value;
-              const valStr = typeof mv === "number" ? `${mv > 0 ? "+" : ""}${mv.toFixed(1)}${unit}` : mv !== undefined ? `${mv}${unit}` : "hit";
-              row.append(left, mkTag(valStr, col, "sl-tag sl-mono"));
-              annCard.append(row);
-            }
-          }
-          added++;
-        }
-      }
-      if (added > 0) inspector.append(annCard);
-    }
-
-    // 3. Site Statistics & Composition Card
-    if (snap.columnStats) {
-      const cs = snap.columnStats;
-      const statsCard = el("div", "sl-col sl-card");
-      statsCard.style.gap = "10px";
-      for (const [label, ratio] of [
-        [dict.conservation, cs.conservation],
-        [dict.coverage, cs.nonGapCoverage],
-      ] as const) {
-        const mrow = el("div", "sl-col sl-mrow");
-        const mhead = el("div", "sl-row sl-mhead");
-        const pct = Math.max(0, Math.min(100, ratio * 100));
-        mhead.append(el("span", "sl-muted", label), el("strong", "", `${pct.toFixed(1)}%`));
-        const bar = el("div", "sl-bar");
-        const fill = el("i");
-        fill.style.width = `${pct.toFixed(1)}%`;
-        bar.append(fill);
-        mrow.append(mhead, bar);
-        statsCard.append(mrow);
-      }
-
-      const sorted = Object.entries(cs.counts)
-        .filter(([, n]) => n > 0)
-        .sort((a, b) => b[1] - a[1]);
-      if (sorted.length > 0 && cs.valid > 0) {
-        const cHead = el("div", "sl-row sl-head");
-        cHead.append(
-          el("span", "sl-stitle", isZh ? "位点组成" : "Composition"),
-          el("span", "sl-muted", isZh ? `${cs.valid} 残基` : `${cs.valid} residues`),
-        );
-        const legend = el("div", "sl-row sl-legend");
-        for (const [aa, count] of sorted.slice(0, 6)) {
-          const pct = (count / cs.valid) * 100;
-          const hue = logoLetterColor(aa, controller.palette);
-          const leg = el("span", "sl-row sl-leg");
-          const dot = el("i", "sl-dot");
-          dot.style.background = hue;
-          leg.append(dot, `${aa} ${pct >= 10 ? Math.round(pct) : pct.toFixed(1)}%`);
-          legend.append(leg);
-        }
-        statsCard.append(cHead, legend);
-      }
-
-      statsCard.append(
-        el("span", "sl-muted", `${dict.consensus} ${cs.consensus ?? "–"} · ${dict.entropy} ${cs.entropy !== null ? `${cs.entropy.toFixed(2)} bits` : "–"}`),
-      );
-      inspector.append(statsCard);
-    }
-
-    // 4. A3M Insertions Card
-    if (snap.insertionStats?.available && snap.insertionStats.affected > 0) {
-      const sec = el("div", "sl-col sl-card");
-      sec.style.gap = "6px";
-      const iHead = el("div", "sl-row sl-head");
-      iHead.append(
-        el("h3", "sl-stitle", dict.insertions),
-        el("span", "sl-muted", `${snap.insertionStats.affected}/${snap.insertionStats.total} (max ${snap.insertionStats.maxLength})`),
-      );
-      const list = el("div", "sl-col");
-      for (const e of snap.insertionEntries) {
-        const item = el("div", "sl-row sl-ins");
-        const rName = el("span", "sl-cut", e.rowName);
-        rName.title = `${e.rowId} (${e.rowName})`;
-        item.append(rName, el("code", "", e.sequence));
-        list.append(item);
-      }
-      if (snap.totalInsertionEntries > snap.insertionEntries.length) {
-        list.append(el("span", "sl-muted", `+${snap.totalInsertionEntries - snap.insertionEntries.length} more`));
-      }
-      sec.append(iHead, list);
-      inspector.append(sec);
-    }
-  }
-
   function paintNow(): void {
     const model = controller.model;
     const proj = controller.projection;
@@ -933,7 +616,7 @@ export function createViewer(
     const needChrome = dirtyMatrix || dirtyOverlay;
     if (dirtyMatrix) {
       surface.paint(c[0], isDark);
-      const bands = getActiveTrackBands();
+      const bands = features.tracks ? activeBands(controller) : [];
       if (bands.length > 0) {
         const tctx = context2d(tracksCanvas);
         if (tctx) {
@@ -966,7 +649,7 @@ export function createViewer(
       dirtyOverlay = false;
     }
 
-    if (needChrome) renderGutterAndRuler(c);
+    if (needChrome) drawAxes(controller, c, context2d(seqNamesCanvas), context2d(rulerCanvas));
 
     if (dirtyInspector) {
       renderInspector();
@@ -1015,12 +698,6 @@ export function createViewer(
       vp.cellWidth = defaultCellW = compact ? 22 : 14;
       vp.cellHeight = defaultCellH = compact ? 26 : 18;
       updateZoom();
-      const model = controller.model!;
-      const cap = Math.min(model.rowCount, 200);
-      fillSelect(
-        refSelect,
-        Array.from({ length: cap }, (_, i) => [model.rows[i].id, `${model.rows[i].id}: ${model.rows[i].name}`] as const),
-      );
       for (const [tid, cb] of builtInChecks) {
         cb.checked = controller.builtInTracks.includes(tid as (typeof TRACK_IDS)[number]);
       }
@@ -1113,6 +790,7 @@ export function createViewer(
       window.removeEventListener("mousemove", onWindowMove);
       window.removeEventListener("mouseup", onWindowUp);
       unsub();
+      reference.dispose();
       columnFilter.dispose();
       surface.dispose();
       minimapRenderer.dispose();

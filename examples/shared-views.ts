@@ -1,3 +1,4 @@
+import { mountColumnRuler, mountTracks } from "../src/viewer/workbench.ts";
 import { parseAlignment } from "../src/index.ts";
 import { ViewerController } from "../src/viewer/headless.ts";
 import { mountColumnFilter } from "../src/viewer/components.ts";
@@ -17,6 +18,8 @@ async function mount(panel: HTMLElement, filtered: boolean) {
   const matrix = mountAlignmentMatrix(panel.querySelector<HTMLElement>(".matrix")!, {
     controller, ariaLabel: filtered ? "下方比对矩阵" : "上方比对矩阵",
   });
+  const ruler = mountColumnRuler(panel.querySelector<HTMLElement>(".ruler")!, {controller});
+  const tracks = mountTracks(panel.querySelector<HTMLElement>(".tracks")!, {controller, trackIds:["logo"]});
   await controller.load(model);
   if (filtered) controller.dispatch({ type: "setFilter", filter: { columnRanges: [[2, 8], [13, 18], [24, 29]] } });
   const status = panel.querySelector<HTMLElement>(".status")!;
@@ -29,6 +32,8 @@ async function mount(panel: HTMLElement, filtered: boolean) {
   });
   return () => {
     unsubscribe();
+    tracks.dispose();
+    ruler.dispose();
     matrix.dispose();
     filter.dispose();
     controller.dispose();

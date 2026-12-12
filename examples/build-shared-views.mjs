@@ -10,7 +10,7 @@ const bundle = await build({
 });
 const panel = (label, palette) => `<section>
   <header><h2>${label}</h2><span>${palette}</span></header>
-  <div class="filters"></div><div class="matrix"></div>
+  <div class="filters"></div><div class="tracks"></div><div class="ruler"></div><div class="matrix"></div>
   <div class="status" role="status">点击单元格查看原始列号</div>
 </section>`;
 const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
@@ -30,7 +30,7 @@ input,button{border:1px solid #ccd6dd;border-radius:7px;height:34px;padding:0 10
 input{display:block;width:100%;font:14px ui-monospace,monospace;margin-top:3px}
 button{cursor:pointer}button:first-child{background:#136560;color:white;border-color:#136560}
 button:hover{filter:brightness(.94)}[role=alert]:empty{display:none}[role=alert]{color:#9d3225;width:100%}
-.matrix{height:148px;overflow:hidden}.status{font-size:13px;margin-top:6px}
+.tracks,.ruler{overflow:hidden;line-height:0}.matrix{height:148px;overflow:hidden}.status{font-size:13px;margin-top:6px}
 .sl-stage:focus-visible{outline:2px solid #136560;outline-offset:-2px}
 </style><main><h1>SeqLoom · 双视图</h1>
 <p>两个视图共用 8 行、36 列的合成数据。修改任一视图的列范围，另一个视图保持不变。</p>

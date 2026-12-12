@@ -383,3 +383,11 @@ Contributions and reproducible bug reports are welcome. For scientific-coordinat
 ## License
 
 [MIT](LICENSE).
+
+### Composable panels
+
+Import `mountSiteInspector`, `mountColumnRuler`, `mountSequenceList`, `mountTracks`, `mountMinimap` and `mountReferenceSelector` from `seqloom/workbench`. Each takes a container and `{controller}` and returns a disposable handle. Keep the ruler and tracks aligned to the left edge of the matrix. Pass `trackIds: ["logo"]` to restrict a track panel to the active logo band. Use the host's styles for standalone panels.
+
+`createReactWidget(React, mountSiteInspector)` returns a component accepting a controller prop. `registerWidgetElement("msa-inspector", mountSiteInspector)` defines a custom element whose controller property can be assigned before or after insertion. `createWidgetRegistry()` accepts trusted host functions only. Its register method returns a deregistration function. Dispose existing mounts separately.
+
+`linkViews([a, b], {selection:true, reference:true, viewport:false})` links user selections and reference changes on the same model object. Programmatic selections are silent unless explicitly emitted. Enable viewport linking for equal row and column projections. Dispose the group to unlink it. The offline example demonstrates independent views.

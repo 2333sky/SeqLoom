@@ -48,6 +48,7 @@ export interface ViewerFeatures {
 }
 
 export interface ViewerFilterState {
+  readonly includeRows?: readonly number[];
   readonly nameQuery?: string;
   readonly minIdentity?: number;
   readonly minCoverage?: number;
